@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('trafficApi', {
   listCachedRegions: () => ipcRenderer.invoke('region:list'),
   /** @param {{ bbox: object, name: string, refresh?: boolean }} req */
   loadRegion: (req) => ipcRenderer.invoke('region:load', req),
+  /** @param {{ title?: string, extensions?: string[] }} req @returns {Promise<{name: string, text: string} | null>} */
+  openTextFile: (req) => ipcRenderer.invoke('file:openText', req),
   /** @param {(msg: string) => void} cb @returns {() => void} unsubscribe */
   onRegionProgress: (cb) => {
     const h = (_e, msg) => cb(msg);

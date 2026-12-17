@@ -1,8 +1,9 @@
 // IPC handlers. Every channel the renderer can use is registered here and
 // mirrored by one function in the preload API.
 
-import { app, ipcMain } from 'electron';
+import { BrowserWindow, app, dialog, ipcMain } from 'electron';
 import { readFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { listRegions, loadRegion, saveRegion } from './cache.js';
 import { createGeocoder } from './nominatim.js';
@@ -39,6 +40,21 @@ export function registerIpcHandlers(appRoot) {
   });
 
   ipcMain.handle('region:list', () => listRegions(regionDir));
+
+  // Let the user pick a small text file (e.g. a rate-series CSV) and return its text.
+  ipcMain.handle('file:openText', async (event, req) => {
+    const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    const exts = Array.isArray(req?.extensions) ? req.extensions.filter((x) => /^[a-z0-9]{1,8}$/i.test(x)) : ['csv', 'txt'];
+    const res = await dialog.showOpenDialog(win, {
+      title: typeof req?.title === 'string' ? req.title : 'Open',
+      properties: ['openFile'],
+      filters: [{ name: 'Text', extensions: exts }, { name: 'All files', extensions: ['*'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const file = res.filePaths[0];
+    if ((await stat(file)).size > 1_000_000) throw new Error('The file is larger than 1 MB.');
+    return { name: path.basename(file), text: await readFile(file, 'utf8') };
+  });
 
   /**
    * Load a region: from the cache unless refresh is set or nothing is cached.

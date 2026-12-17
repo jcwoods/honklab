@@ -223,10 +223,12 @@ export function buildNetwork(osm, bbox, cfg) {
     const hw = ((e.lanesForward + e.lanesBackward) * laneW) / 2;
     for (const n of [e.from, e.to]) halfWidth[n] = Math.max(halfWidth[n], hw);
   }
+  const clearance = (n) => (nodes[n].kind === 'intersection' ? halfWidth[n] + netCfg.stopLineMarginM : 0);
   for (const l of links) {
-    const n = nodes[l.to];
-    const back = n.kind === 'intersection' ? halfWidth[n.id] + netCfg.stopLineMarginM : 0;
-    l.stopBack = Math.round(Math.min(back, l.length * 0.4) * 100) / 100;
+    // stopBack: stop line before the end node. startClear: where a vehicle
+    // has fully left the start node's intersection area.
+    l.stopBack = Math.round(Math.min(clearance(l.to), l.length * 0.4) * 100) / 100;
+    l.startClear = Math.round(Math.min(clearance(l.from), l.length * 0.4) * 100) / 100;
   }
 
   // ---- 7. Movements ----------------------------------------------------------------
@@ -241,7 +243,10 @@ export function buildNetwork(osm, bbox, cfg) {
       for (const mi of outLinks[n.id]) {
         const M = links[mi];
         const uturn = M.edge === L.edge && M.dir !== L.dir;
-        if (uturn && n.kind !== 'deadEnd') continue;
+        // No U-turns except at dead ends, including effective ones where
+        // every other road at the node is one-way inbound.
+        const onlyWayOn = outLinks[n.id].every((o) => o === mi || (links[o].edge === L.edge && links[o].dir !== L.dir));
+        if (uturn && n.kind !== 'deadEnd' && !onlyWayOn) continue;
         const angle = wrapDeg(M.headingStart - L.headingEnd);
         const turn = uturn ? 'uturn'
           : Math.abs(angle) <= netCfg.throughAngleDeg ? 'through'

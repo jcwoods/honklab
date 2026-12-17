@@ -6,6 +6,10 @@ const ROAD_COLORS = {
   tertiary: '#d8d8d8', unclassified: '#bdbdbd', residential: '#bdbdbd',
   living_street: '#a8a8a8', service: '#8c8c8c',
 };
+/** Vehicle colors in TYPE_ORDER: car, pickup/SUV, single-unit truck, tractor-trailer, bus. */
+export const TYPE_COLORS = ['#4f8cff', '#a77bff', '#f0a030', '#e05a5a', '#2fbf8f'];
+const RENDER_STRIDE = 8;
+
 const DRAW_ORDER = ['service', 'living_street', 'residential', 'unclassified', 'tertiary', 'secondary', 'primary', 'trunk', 'motorway'];
 
 /** @param {string} highway */
@@ -25,6 +29,16 @@ export class MapView {
     this.net = null;
     this.view = { cx: 0, cy: 0, scale: 1 }; // scale = pixels per meter
     this.showLanes = true;
+    this.colorBySpeed = false;
+    /** @type {Float32Array} */
+    this.vehicles = new Float32Array(0);
+    /** @type {{ id: string, name: string, link: number, s: number, label: string, enabled: boolean }[]} */
+    this.generators = [];
+    this.selectedGenerator = /** @type {string | null} */ (null);
+    /** @type {{ x: number, y: number }[]} */
+    this.gridlocks = [];
+    /** Called on a click (not a drag) with world and screen coordinates. */
+    this.onClick = /** @type {((w: [number, number], sc: [number, number]) => void) | null} */ (null);
     this.dirty = true;
     this.#wireInput();
     new ResizeObserver(() => this.invalidate()).observe(canvas);
@@ -40,6 +54,15 @@ export class MapView {
   /** @param {any} net */
   setNetwork(net) {
     this.net = net;
+    this.vehicles = new Float32Array(0);
+    // Travel-order geometry per link, for placing markers along a link.
+    this.linkGeom = net.links.map((l) => {
+      const e = net.edges[l.edge];
+      const pts = l.dir === 1 ? e.points : [...e.points].reverse();
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      return { pts, cum, offset: ((e.lanesForward + e.lanesBackward) * this.laneWidth) / 2 - this.laneWidth / 2 };
+    });
     // Group edges by class once, in drawing order.
     this.edgesByClass = DRAW_ORDER.map((c) => net.edges.filter((e) => baseClass(e.highway) === c));
     this.fit();
@@ -77,18 +100,28 @@ export class MapView {
     const c = this.canvas;
     let drag = null;
     c.addEventListener('pointerdown', (e) => {
-      drag = { x: e.clientX, y: e.clientY, cx: this.view.cx, cy: this.view.cy };
+      drag = { x: e.clientX, y: e.clientY, cx: this.view.cx, cy: this.view.cy, moved: false };
       c.setPointerCapture(e.pointerId);
       c.classList.add('panning');
     });
     c.addEventListener('pointermove', (e) => {
       if (!drag) return;
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
+      if (!drag.moved) return;
       this.view.cx = drag.cx - (e.clientX - drag.x) / this.view.scale;
       this.view.cy = drag.cy + (e.clientY - drag.y) / this.view.scale;
       this.invalidate();
     });
     const end = () => { drag = null; c.classList.remove('panning'); };
-    c.addEventListener('pointerup', end);
+    c.addEventListener('pointerup', (e) => {
+      if (drag && !drag.moved && this.onClick) {
+        const rect = c.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        this.onClick(/** @type {[number, number]} */ (this.toWorld(sx, sy)), [sx, sy]);
+      }
+      end();
+    });
     c.addEventListener('pointercancel', end);
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -151,6 +184,158 @@ export class MapView {
     }
 
     this.#drawDevices();
+    this.#drawGenerators();
+    this.#drawVehicles();
+    this.#drawGridlocks();
+  }
+
+  /** @param {Float32Array} buf */
+  setVehicles(buf) {
+    this.vehicles = buf;
+    this.invalidate();
+  }
+
+  #drawVehicles() {
+    const ctx = this.ctx;
+    const buf = this.vehicles;
+    const { scale } = this.view;
+    const tiny = scale < 0.6;
+    for (let k = 0; k < buf.length; k += RENDER_STRIDE) {
+      const [sx, sy] = this.toScreen(buf[k], buf[k + 1]);
+      const h = buf[k + 2];
+      const len = Math.max(buf[k + 3] * scale, 3);
+      const wid = Math.max(buf[k + 4] * scale, 2);
+      ctx.fillStyle = this.colorBySpeed ? speedColor(buf[k + 6]) : TYPE_COLORS[buf[k + 5]] ?? '#ccc';
+      if (tiny) {
+        ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+        continue;
+      }
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-h); // world y is up, screen y is down
+      ctx.fillRect(-len / 2, -wid / 2, len, wid);
+      if (scale > 3) { // windshield hint shows direction of travel
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillRect(len / 2 - Math.min(1.2 * scale, len / 4), -wid / 2, Math.min(0.5 * scale, len / 8), wid);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Point and heading at distance s along a link's right lane. */
+  pointOnLink(link, s) {
+    const { pts, cum, offset } = this.linkGeom[link];
+    const n = pts.length;
+    s = Math.max(0, Math.min(s, cum[n - 1]));
+    let i = 1;
+    while (i < n - 1 && cum[i] < s) i++;
+    const t = (s - cum[i - 1]) / (cum[i] - cum[i - 1] || 1);
+    const [ax, ay] = pts[i - 1];
+    const [bx, by] = pts[i];
+    const h = Math.atan2(by - ay, bx - ax);
+    return { x: ax + (bx - ax) * t + Math.sin(h) * offset, y: ay + (by - ay) * t - Math.cos(h) * offset, h };
+  }
+
+  #drawGenerators() {
+    if (!this.net) return;
+    const ctx = this.ctx;
+    for (const g of this.generators) {
+      if (!this.linkGeom[g.link]) continue;
+      const p = this.pointOnLink(g.link, g.s);
+      const [sx, sy] = this.toScreen(p.x, p.y);
+      const sel = g.id === this.selectedGenerator;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-p.h);
+      ctx.fillStyle = g.enabled ? '#27c26c' : '#777';
+      ctx.strokeStyle = sel ? '#fff' : '#0b3d22';
+      ctx.lineWidth = sel ? 3 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(-8, -9);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-8, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      ctx.font = '12px system-ui';
+      ctx.textAlign = 'left';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.strokeText(`${g.name} · ${g.label}`, sx + 14, sy - 10);
+      ctx.fillStyle = '#e8ffe9';
+      ctx.fillText(`${g.name} · ${g.label}`, sx + 14, sy - 10);
+    }
+  }
+
+  #drawGridlocks() {
+    const ctx = this.ctx;
+    for (const g of this.gridlocks) {
+      const [sx, sy] = this.toScreen(g.x, g.y);
+      ctx.fillStyle = '#f0b232';
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 14);
+      ctx.lineTo(sx + 12, sy + 8);
+      ctx.lineTo(sx - 12, sy + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 13px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('!', sx, sy + 6);
+    }
+  }
+
+  /** Generator under a screen point, or null. */
+  hitGenerator(sx, sy) {
+    for (const g of this.generators) {
+      if (!this.linkGeom?.[g.link]) continue;
+      const p = this.pointOnLink(g.link, g.s);
+      const [gx, gy] = this.toScreen(p.x, p.y);
+      if (Math.hypot(gx - sx, gy - sy) < 14) return g.id;
+    }
+    return null;
+  }
+
+  /**
+   * Nearest point on a road to a world point. The side of the road clicked
+   * picks the direction of travel (right-hand traffic); a one-way road has
+   * only one. Returns { link, s, dist } or null.
+   */
+  snapToRoad(wx, wy) {
+    if (!this.net) return null;
+    let best = null;
+    for (const e of this.net.edges) {
+      const pts = e.points;
+      let along = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1];
+        const [bx, by] = pts[i];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const segLen = Math.hypot(dx, dy) || 1e-9;
+        const t = Math.max(0, Math.min(1, ((wx - ax) * dx + (wy - ay) * dy) / (segLen * segLen)));
+        const px = ax + dx * t;
+        const py = ay + dy * t;
+        const d = Math.hypot(wx - px, wy - py);
+        if (!best || d < best.dist) {
+          const left = dx * (wy - ay) - dy * (wx - ax) > 0;
+          best = { edge: e, dist: d, along: along + segLen * t, left };
+        }
+        along += segLen;
+      }
+    }
+    if (!best) return null;
+    const e = best.edge;
+    const wantBackward = best.left;
+    const linkId = (wantBackward && e.linkBackward >= 0) || e.linkForward < 0 ? e.linkBackward : e.linkForward;
+    const link = this.net.links[linkId];
+    const s = link.dir === 1 ? best.along : e.length - best.along;
+    return { link: linkId, s, dist: best.dist };
   }
 
   #strokePolyline(points, offset = 0) {
@@ -244,6 +429,12 @@ export class MapView {
     for (const id of nodeIds) { x += this.net.nodes[id].x; y += this.net.nodes[id].y; }
     return [x / nodeIds.length, y / nodeIds.length];
   }
+}
+
+/** Red (stopped) through yellow to green (15 m/s ≈ 34 mph and above). */
+function speedColor(v) {
+  const t = Math.max(0, Math.min(1, v / 15));
+  return `hsl(${Math.round(t * 120)}, 85%, 50%)`;
 }
 
 /** Offset a polyline sideways by d meters (positive = left of direction). */

@@ -26,7 +26,8 @@ describe('simulation core purity', () => {
       const specs = [...src.matchAll(/(?:import|export)[^'"]*from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]/g)]
         .map((m) => m[1] ?? m[2]);
       for (const s of specs) expect(s.startsWith('./') || s.startsWith('../'), s).toBe(true);
-      expect(src).not.toMatch(/\b(document|window)\./);
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      expect(code).not.toMatch(/\b(document|window)\./);
     });
   }
 });

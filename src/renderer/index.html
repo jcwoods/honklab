@@ -68,6 +68,10 @@
         <span id="speed-achieved" title="Achieved speed">—</span>
         <span id="speed-warning" hidden title="The simulation cannot keep up with the requested speed">can't keep up</span>
       </div>
+      <form id="jump-form" class="jump" title="Run at full speed to this time, then pause">
+        <input id="jump-time" type="time" step="1" required>
+        <button type="submit">Go to</button>
+      </form>
       <span class="spacer"></span>
       <button id="btn-region" title="Choose another region">Region…</button>
     </header>
@@ -78,7 +82,7 @@
       <button class="tool" data-tool="stop" disabled title="Add stop sign (milestone 4)">⯃<span>Stop</span></button>
       <button class="tool" data-tool="yield" disabled title="Add yield sign (milestone 4)">▽<span>Yield</span></button>
       <button class="tool" data-tool="flash" disabled title="Add flashing signal (milestone 4)">✺<span>Flashing</span></button>
-      <button class="tool" data-tool="generator" disabled title="Add generator (milestone 3)">⊕<span>Generator</span></button>
+      <button class="tool" data-tool="generator" title="Add generator: click a road, on the side of the direction of travel">⊕<span>Generator</span></button>
       <button class="tool" data-tool="destination" disabled title="Add destination (milestone 6)">⚑<span>Destination</span></button>
     </nav>
 
@@ -87,26 +91,67 @@
       <div class="map-buttons">
         <button id="btn-fit" title="Fit the whole region in view">Fit region</button>
         <label class="chk"><input id="chk-lanes" type="checkbox" checked> Lane lines</label>
+        <label class="chk"><input id="chk-speedcolor" type="checkbox"> Color by speed</label>
       </div>
     </main>
 
     <aside id="panel">
       <div class="tabs" role="tablist">
-        <button class="tab active" role="tab">Inspector</button>
-        <button class="tab" role="tab">Statistics</button>
+        <button class="tab active" role="tab" data-tab="inspector">Inspector</button>
+        <button class="tab" role="tab" data-tab="statistics">Statistics</button>
       </div>
-      <section id="inspector">
+      <div id="run-errors" class="run-errors" hidden></div>
+      <section id="tab-inspector" class="tabpane">
+        <div id="gen-editor" hidden>
+          <h2>Generator</h2>
+          <div class="form">
+            <label>Name <input id="gen-name" type="text"></label>
+            <label class="row"><input id="gen-enabled" type="checkbox"> Enabled</label>
+            <div class="row2">
+              <label>Vehicles <input id="gen-count" type="number" min="0" step="1"></label>
+              <label>per <select id="gen-unit"><option value="second">second</option><option value="minute">minute</option><option value="hour">hour</option></select></label>
+            </div>
+            <label>Start <input id="gen-start" type="datetime-local" step="60"></label>
+            <label>Stop <input id="gen-stop" type="datetime-local" step="60"></label>
+            <label class="row"><input id="gen-series-on" type="checkbox"> Use a rate series (replaces the flow above)</label>
+            <div id="gen-series" hidden>
+              <label>Interval (minutes) <input id="gen-series-interval" type="number" min="1" step="1"></label>
+              <label>Rows: start,count <textarea id="gen-series-rows" rows="5" placeholder="07:00,420&#10;08:00,610"></textarea></label>
+              <button id="gen-series-import" type="button">Import CSV…</button>
+              <div id="gen-series-errors" class="sum-warn"></div>
+            </div>
+            <p class="muted" id="gen-mix"></p>
+            <p class="muted" id="gen-where"></p>
+            <div class="rp-row">
+              <button id="gen-delete" type="button">Delete generator</button>
+            </div>
+            <p class="muted">Changing generators restarts the run from the scenario start.</p>
+          </div>
+        </div>
+
+        <h2>Scenario</h2>
+        <div class="form">
+          <label>Start <input id="sc-start" type="datetime-local" step="1"></label>
+          <div class="row2">
+            <label>Random seed <input id="sc-seed" type="number" min="0" step="1"></label>
+            <label>&nbsp;<button id="sc-reroll" type="button" title="Pick a new random seed">Re-roll</button></label>
+          </div>
+        </div>
+        <h2>Generators</h2>
+        <ul id="gen-list" class="rp-list"></ul>
+        <p class="muted" id="gen-hint">Use the ⊕ tool and click a road to add one.</p>
+
         <h2>Import summary</h2>
         <div id="import-summary" class="muted">No region loaded.</div>
-        <h2>Engine</h2>
-        <dl>
-          <dt>Simulated time</dt><dd id="ins-simtime">0.0 s</dd>
-          <dt>Steps</dt><dd id="ins-steps">0</dd>
-          <dt>Timestep</dt><dd id="ins-dt">—</dd>
-          <dt>Seed</dt><dd id="ins-seed">—</dd>
-        </dl>
         <h2>About</h2>
         <p id="about" class="muted"></p>
+      </section>
+      <section id="tab-statistics" class="tabpane" hidden>
+        <h2>Network</h2>
+        <table class="sum-table" id="stats-network"></table>
+        <h2>Generators</h2>
+        <table class="sum-table stats-gens" id="stats-gens"></table>
+        <p class="muted">Statistics reset when the simulation resets.</p>
       </section>
     </aside>
 

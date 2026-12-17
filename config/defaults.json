@@ -20,7 +20,14 @@
     "statsHistorySimSeconds": 900,
     "gridlockTimeoutSeconds": 120,
     "dontBlockTheBox": true,
-    "randomTurnTimeoutSeconds": 3600
+    "randomTurnTimeoutSeconds": 3600,
+    "turnSpeedMph": {
+      "left": 15,
+      "right": 12,
+      "uturn": 8
+    },
+    "routeLookaheadM": 300,
+    "insertionMinGapM": 2.0
   },
   "region": {
     "warnAreaKm2": 5,

@@ -25,4 +25,21 @@ See `Traffic flow simulator specification.md` for the full specification.
 
 ## Status
 
-Milestone 1 (scaffold) is done. Later milestones add region import, vehicles, devices, routing, scenario files and statistics.
+| Milestone | State |
+| --- | --- |
+| 1. Scaffold | Done |
+| 2. Region and map | Done |
+| 3. Core simulation | Done |
+| 4. Devices and editor | Next |
+| 5–7 | Not started |
+
+Until milestone 4, signals and signs are drawn but not obeyed: each intersection
+is crossed by one vehicle (or one reserved chain of short links) at a time, and
+vehicles only enter when there is room beyond it.
+
+## Quick demo
+
+1. `npm start`, search for a place (or type a bounding box) and click **Load region**.
+2. Pick the ⊕ **Generator** tool and click a road on the side of the direction of travel.
+3. Press **Play**; change the speed, **Step**, **Reset**, or **Go to** a time of day.
+4. The **Statistics** tab shows vehicle counts and per-generator insertion results.

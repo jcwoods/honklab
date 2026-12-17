@@ -33,3 +33,30 @@ export function formatClock(startIso, simSeconds) {
     day,
   };
 }
+
+/** @param {string} iso local "YYYY-MM-DDTHH:MM[:SS]" -> ms on a zone-free UTC axis */
+function localMs(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(iso);
+  if (!m) throw new Error(`Invalid date-time: ${iso}`);
+  const [, y, mo, d, h, mi, s = '0'] = m;
+  return Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
+}
+
+/**
+ * Seconds from the scenario start to a local date-time (may be negative).
+ * @param {string} startIso @param {string} iso
+ */
+export function toSimSeconds(startIso, iso) {
+  return (localMs(iso) - localMs(startIso)) / 1000;
+}
+
+/**
+ * Local date-time "YYYY-MM-DDTHH:MM" at simSeconds after the start.
+ * @param {string} startIso @param {number} simSeconds
+ */
+export function addSeconds(startIso, simSeconds) {
+  return new Date(localMs(startIso) + simSeconds * 1000).toISOString().slice(0, 16);
+}
+
+/** @param {string} iso */
+export const isLocalDateTime = (iso) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(iso);
