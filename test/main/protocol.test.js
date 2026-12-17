@@ -12,6 +12,7 @@ describe('resolveRequest', () => {
     expect(resolveRequest('app://bundle/src/renderer/index.html', root)).toBe('/app/src/renderer/index.html');
     expect(resolveRequest('app://bundle/src/sim/engine.js', root)).toBe('/app/src/sim/engine.js');
     expect(resolveRequest('app://bundle/config/defaults.json', root)).toBe('/app/config/defaults.json');
+    expect(resolveRequest('app://bundle/node_modules/leaflet/dist/leaflet.css', root)).toBe('/app/node_modules/leaflet/dist/leaflet.css');
   });
   it('refuses main, preload, node_modules and traversal', () => {
     expect(resolveRequest('app://bundle/src/main/main.js', root)).toBeNull();

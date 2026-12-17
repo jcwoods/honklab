@@ -5,12 +5,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerIpcHandlers } from './ipc.js';
 import { HOST, SCHEME, registerProtocolHandler, registerSchemePrivileges } from './protocol.js';
+import { createTileSource } from './tiles.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(here, '..', '..');
 const ORIGIN = `${SCHEME}://${HOST}`;
 
 registerSchemePrivileges();
+// Lets tests and demos run with an isolated profile and cache.
+if (process.env.TRAFFICSIM_USER_DATA) app.setPath('userData', process.env.TRAFFICSIM_USER_DATA);
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -41,23 +44,33 @@ function createWindow() {
 
   win.loadURL(`${ORIGIN}/src/renderer/index.html`);
 
-  if (process.env.TRAFFICSIM_SCREENSHOT) {
-    // Demo/CI aid: capture the window after it renders, then quit.
-    win.webContents.on('console-message', (e) => {
-      console.log(`[renderer:${e.level}] ${e.message}`);
-    });
-    win.webContents.once('did-finish-load', () => {
-      setTimeout(() => {
-        win.webContents.executeJavaScript("document.getElementById('btn-play').click()");
-      }, 1000);
-      setTimeout(async () => {
-        const img = await win.webContents.capturePage();
-        const fs = await import('node:fs/promises');
-        await fs.writeFile(process.env.TRAFFICSIM_SCREENSHOT, img.toPNG());
-        app.quit();
-      }, Number(process.env.TRAFFICSIM_SCREENSHOT_DELAY_MS ?? 3000));
-    });
-  }
+  if (process.env.TRAFFICSIM_SCREENSHOT) setupScreenshot(win);
+}
+
+/**
+ * Test/demo aid, active only when TRAFFICSIM_SCREENSHOT is set: forward the
+ * renderer console, wait until the UI is ready, run TRAFFICSIM_SCRIPT (if
+ * any), wait TRAFFICSIM_SCREENSHOT_DELAY_MS, save a PNG and quit.
+ * @param {BrowserWindow} win
+ */
+function setupScreenshot(win) {
+  win.webContents.on('console-message', (e) => console.log(`[renderer:${e.level}] ${e.message}`));
+  win.webContents.once('did-finish-load', async () => {
+    const wc = win.webContents;
+    for (let i = 0; i < 100 && !(await wc.executeJavaScript('document.body.dataset.ready === "1"')); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    try {
+      if (process.env.TRAFFICSIM_SCRIPT) await wc.executeJavaScript(process.env.TRAFFICSIM_SCRIPT);
+    } catch (err) {
+      console.log(`[screenshot] script error: ${err.message}`);
+    }
+    await new Promise((r) => setTimeout(r, Number(process.env.TRAFFICSIM_SCREENSHOT_DELAY_MS ?? 3000)));
+    const img = await wc.capturePage();
+    const fs = await import('node:fs/promises');
+    await fs.writeFile(/** @type {string} */ (process.env.TRAFFICSIM_SCREENSHOT), img.toPNG());
+    app.quit();
+  });
 }
 
 function buildMenu() {
@@ -74,8 +87,8 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
-  registerProtocolHandler(appRoot);
-  registerIpcHandlers();
+  registerProtocolHandler(appRoot, createTileSource(path.join(app.getPath('userData'), 'cache', 'tiles')));
+  registerIpcHandlers(appRoot);
   buildMenu();
   createWindow();
   app.on('activate', () => {

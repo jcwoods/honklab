@@ -5,70 +5,119 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
   <title>Traffic Flow Simulator</title>
+  <link rel="stylesheet" href="../../node_modules/leaflet/dist/leaflet.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header id="topbar">
-    <div id="scenario-name" title="Scenario name">Untitled scenario</div>
-    <div id="clock" aria-live="off">
-      <span id="clock-time">--:--:--</span>
-      <span id="clock-day"></span>
-    </div>
-    <div id="controls" role="group" aria-label="Simulation controls">
-      <button id="btn-play" title="Play">▶ Play</button>
-      <button id="btn-pause" title="Pause" disabled>⏸ Pause</button>
-      <button id="btn-step" title="Step one simulated second">⏭ Step</button>
-      <button id="btn-reset" title="Reset to scenario start">⟲ Reset</button>
-    </div>
-    <div id="speed" role="group" aria-label="Speed">
-      <label for="speed-select">Speed</label>
-      <select id="speed-select"></select>
-      <input id="speed-custom" type="number" min="0.01" step="0.01" placeholder="custom ×" title="Custom multiplier">
-      <span id="speed-achieved" title="Achieved speed">—</span>
-      <span id="speed-warning" hidden title="The simulation cannot keep up with the requested speed">can't keep up</span>
-    </div>
-  </header>
+  <!-- ===================== Region selection screen ===================== -->
+  <section id="region-screen">
+    <aside class="rp-panel">
+      <h1>Choose a region</h1>
+      <form id="rp-search-form">
+        <input id="rp-search" type="search" placeholder="Search for a place…" autocomplete="off">
+        <button type="submit">Search</button>
+      </form>
+      <ul id="rp-results" class="rp-list"></ul>
 
-  <nav id="toolbar" aria-label="Tools">
-    <button class="tool active" data-tool="select" title="Select">⬚<span>Select</span></button>
-    <button class="tool" data-tool="signal" disabled title="Add signal (milestone 4)">🚦<span>Signal</span></button>
-    <button class="tool" data-tool="stop" disabled title="Add stop sign (milestone 4)">⯃<span>Stop</span></button>
-    <button class="tool" data-tool="yield" disabled title="Add yield sign (milestone 4)">▽<span>Yield</span></button>
-    <button class="tool" data-tool="flash" disabled title="Add flashing signal (milestone 4)">✺<span>Flashing</span></button>
-    <button class="tool" data-tool="generator" disabled title="Add generator (milestone 3)">⊕<span>Generator</span></button>
-    <button class="tool" data-tool="destination" disabled title="Add destination (milestone 6)">⚑<span>Destination</span></button>
-  </nav>
+      <h2>Bounding box</h2>
+      <div class="rp-bbox">
+        <label>South <input id="rp-s" type="number" step="0.0001"></label>
+        <label>North <input id="rp-n" type="number" step="0.0001"></label>
+        <label>West <input id="rp-w" type="number" step="0.0001"></label>
+        <label>East <input id="rp-e" type="number" step="0.0001"></label>
+      </div>
+      <div class="rp-row">
+        <button id="rp-apply" title="Use the typed coordinates">Apply</button>
+        <button id="rp-draw" title="Drag a rectangle on the map">Draw rectangle</button>
+        <button id="rp-view" title="Use the visible map area">Use view</button>
+      </div>
+      <div id="rp-area" class="rp-area">No region selected.</div>
 
-  <main id="mapview">
-    <canvas id="map"></canvas>
-  </main>
+      <div class="rp-row">
+        <button id="rp-load" class="primary" disabled>Load region</button>
+        <button id="rp-refresh" disabled title="Download fresh data even if the region is cached">Refresh</button>
+        <button id="rp-cancel" hidden>Back</button>
+      </div>
+      <div id="rp-status" class="rp-status" role="status"></div>
 
-  <aside id="panel">
-    <div class="tabs" role="tablist">
-      <button class="tab active" role="tab">Inspector</button>
-      <button class="tab" role="tab">Statistics</button>
-    </div>
-    <section id="inspector">
-      <h2>Engine</h2>
-      <dl>
-        <dt>Simulated time</dt><dd id="ins-simtime">0.0 s</dd>
-        <dt>Steps</dt><dd id="ins-steps">0</dd>
-        <dt>Timestep</dt><dd id="ins-dt">—</dd>
-        <dt>Seed</dt><dd id="ins-seed">—</dd>
-        <dt>RNG state</dt><dd id="ins-rng">—</dd>
-      </dl>
-      <h2>About</h2>
-      <p id="about" class="muted"></p>
-    </section>
-  </aside>
+      <h2>Saved regions <span class="muted">(open offline)</span></h2>
+      <ul id="rp-recent" class="rp-list"></ul>
+      <p class="muted">Map tiles and road data © OpenStreetMap contributors.</p>
+    </aside>
+    <div id="rp-map"></div>
+  </section>
 
-  <footer id="bottombar">
-    <span id="region-name">No region loaded</span>
-    <span id="zoom">Zoom —</span>
-    <span id="vehicle-count">0 vehicles</span>
-    <span class="spacer"></span>
-    <span id="attribution">© OpenStreetMap contributors</span>
-  </footer>
+  <!-- ===================== Simulation screen ===================== -->
+  <section id="sim-screen" hidden>
+    <header id="topbar">
+      <div id="scenario-name" title="Scenario name">Untitled scenario</div>
+      <div id="clock" aria-live="off">
+        <span id="clock-time">--:--:--</span>
+        <span id="clock-day"></span>
+      </div>
+      <div id="controls" role="group" aria-label="Simulation controls">
+        <button id="btn-play" title="Play">▶ Play</button>
+        <button id="btn-pause" title="Pause" disabled>⏸ Pause</button>
+        <button id="btn-step" title="Step one simulated second">⏭ Step</button>
+        <button id="btn-reset" title="Reset to scenario start">⟲ Reset</button>
+      </div>
+      <div id="speed" role="group" aria-label="Speed">
+        <label for="speed-select">Speed</label>
+        <select id="speed-select"></select>
+        <input id="speed-custom" type="number" min="0.01" step="0.01" placeholder="custom ×" title="Custom multiplier">
+        <span id="speed-achieved" title="Achieved speed">—</span>
+        <span id="speed-warning" hidden title="The simulation cannot keep up with the requested speed">can't keep up</span>
+      </div>
+      <span class="spacer"></span>
+      <button id="btn-region" title="Choose another region">Region…</button>
+    </header>
+
+    <nav id="toolbar" aria-label="Tools">
+      <button class="tool active" data-tool="select" title="Select">⬚<span>Select</span></button>
+      <button class="tool" data-tool="signal" disabled title="Add signal (milestone 4)">🚦<span>Signal</span></button>
+      <button class="tool" data-tool="stop" disabled title="Add stop sign (milestone 4)">⯃<span>Stop</span></button>
+      <button class="tool" data-tool="yield" disabled title="Add yield sign (milestone 4)">▽<span>Yield</span></button>
+      <button class="tool" data-tool="flash" disabled title="Add flashing signal (milestone 4)">✺<span>Flashing</span></button>
+      <button class="tool" data-tool="generator" disabled title="Add generator (milestone 3)">⊕<span>Generator</span></button>
+      <button class="tool" data-tool="destination" disabled title="Add destination (milestone 6)">⚑<span>Destination</span></button>
+    </nav>
+
+    <main id="mapview">
+      <canvas id="map"></canvas>
+      <div class="map-buttons">
+        <button id="btn-fit" title="Fit the whole region in view">Fit region</button>
+        <label class="chk"><input id="chk-lanes" type="checkbox" checked> Lane lines</label>
+      </div>
+    </main>
+
+    <aside id="panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" role="tab">Inspector</button>
+        <button class="tab" role="tab">Statistics</button>
+      </div>
+      <section id="inspector">
+        <h2>Import summary</h2>
+        <div id="import-summary" class="muted">No region loaded.</div>
+        <h2>Engine</h2>
+        <dl>
+          <dt>Simulated time</dt><dd id="ins-simtime">0.0 s</dd>
+          <dt>Steps</dt><dd id="ins-steps">0</dd>
+          <dt>Timestep</dt><dd id="ins-dt">—</dd>
+          <dt>Seed</dt><dd id="ins-seed">—</dd>
+        </dl>
+        <h2>About</h2>
+        <p id="about" class="muted"></p>
+      </section>
+    </aside>
+
+    <footer id="bottombar">
+      <span id="region-name">No region loaded</span>
+      <span id="zoom">Scale —</span>
+      <span id="vehicle-count">0 vehicles</span>
+      <span class="spacer"></span>
+      <span id="attribution">© OpenStreetMap contributors</span>
+    </footer>
+  </section>
 
   <script type="module" src="app.js"></script>
 </body>

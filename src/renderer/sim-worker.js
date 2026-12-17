@@ -4,6 +4,7 @@
 
 import { Engine } from '../sim/engine.js';
 import { Pacer } from '../sim/pacer.js';
+import { buildNetwork } from '../sim/network/build.js';
 
 const TICK_MS = 16;          // aim for one snapshot per frame
 const BUDGET_MS = 12;        // max compute per tick, keeps the worker responsive
@@ -76,6 +77,15 @@ self.onmessage = (e) => {
       engine = new Engine(msg.options);
       pacer = new Pacer(engine.timestep);
       post();
+      break;
+    case 'loadNetwork':
+      stop();
+      try {
+        const network = buildNetwork(msg.osm, msg.bbox, msg.config);
+        self.postMessage({ type: 'network', network });
+      } catch (err) {
+        self.postMessage({ type: 'error', message: `Could not build the road network: ${err.message}` });
+      }
       break;
     case 'play': start(); break;
     case 'pause': stop(); break;

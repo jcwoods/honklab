@@ -14,7 +14,9 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
-body {
+[hidden] { display: none !important; }
+#sim-screen {
+  height: 100%;
   display: grid;
   grid-template-columns: 72px 1fr 320px;
   grid-template-rows: 64px 1fr 28px;
@@ -73,3 +75,47 @@ dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
   font-size: 12px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--border);
 }
 .spacer { flex: 1; }
+
+.spacer { flex: 1; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+
+/* ---- Region picker ---- */
+#region-screen { display: flex; height: 100%; }
+.rp-panel {
+  width: 340px; flex: none; overflow-y: auto; padding: 16px;
+  background: var(--panel); border-right: 1px solid var(--border);
+}
+.rp-panel h1 { font-size: 20px; margin: 0 0 12px; }
+.rp-panel h2 { font-size: 12px; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; }
+#rp-search-form { display: flex; gap: 6px; }
+#rp-search { flex: 1; min-width: 0; }
+.rp-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.rp-list li {
+  padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1.35;
+  border: 1px solid transparent;
+}
+.rp-list li:hover { border-color: var(--border); background: var(--panel-2); }
+.rp-list .sub { color: var(--muted); font-size: 11px; }
+.rp-bbox { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.rp-bbox label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; }
+.rp-bbox input { width: 100%; }
+.rp-row { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.rp-area { margin-top: 10px; font-size: 13px; }
+.rp-area.warn { color: var(--warn); }
+.rp-area.error { color: #f23f43; }
+.rp-status { margin-top: 10px; font-size: 13px; white-space: pre-wrap; min-height: 1.4em; }
+.rp-status.error { color: #f23f43; }
+#rp-map { flex: 1; background: #ddd; }
+#rp-map.drawing { cursor: crosshair; }
+
+/* ---- Map view overlays ---- */
+.map-buttons { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; align-items: center; }
+.chk { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+#mapview canvas { cursor: grab; }
+#mapview canvas.panning { cursor: grabbing; }
+
+/* ---- Import summary ---- */
+.sum-table { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--text); }
+.sum-table td { padding: 2px 0; }
+.sum-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.sum-warn { color: var(--warn); font-size: 12px; margin: 6px 0; }

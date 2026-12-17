@@ -1,17 +1,19 @@
-// Serves the renderer, the simulation core and config over a custom
-// app:// scheme instead of file://. This gives the renderer a real origin
-// (needed for ES-module Web Workers and a strict CSP) while exposing only
-// the folders listed in ROOTS.
+// Serves the renderer, the simulation core, config, Leaflet and map tiles
+// over a custom app:// scheme instead of file://. This gives the renderer a
+// real origin (needed for ES-module Web Workers and a strict CSP) while
+// exposing only the folders listed in ROOTS. The renderer never reaches the
+// network directly: tiles are proxied through the main process.
 
 import { net, protocol } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseTilePath } from './tiles.js';
 
 export const SCHEME = 'app';
 export const HOST = 'bundle';
 
 /** Top-level folders the renderer may load. */
-const ROOTS = ['src/renderer', 'src/sim', 'src/shared', 'config'];
+const ROOTS = ['src/renderer', 'src/sim', 'src/shared', 'config', 'node_modules/leaflet/dist'];
 
 /** Must run before app 'ready'. */
 export function registerSchemePrivileges() {
@@ -38,9 +40,17 @@ export function resolveRequest(url, appRoot) {
   return full;
 }
 
-/** @param {string} appRoot */
-export function registerProtocolHandler(appRoot) {
+/**
+ * @param {string} appRoot
+ * @param {{ get: (t: {z:number,x:number,y:number}) => Promise<Response> }} tiles
+ */
+export function registerProtocolHandler(appRoot, tiles) {
   protocol.handle(SCHEME, (request) => {
+    const u = new URL(request.url);
+    if (u.host === HOST && u.pathname.startsWith('/tiles/')) {
+      const t = parseTilePath(u.pathname);
+      return t ? tiles.get(t) : new Response('Bad tile', { status: 400 });
+    }
     const file = resolveRequest(request.url, appRoot);
     if (!file) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString());

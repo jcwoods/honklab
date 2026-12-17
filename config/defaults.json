@@ -3,7 +3,18 @@
   "simulation": {
     "timestepSeconds": 0.1,
     "stepButtonSeconds": 1,
-    "speedPresets": [0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, "max"],
+    "speedPresets": [
+      0.1,
+      0.25,
+      0.5,
+      1,
+      2,
+      5,
+      10,
+      30,
+      60,
+      "max"
+    ],
     "defaultSpeed": 1,
     "statsRefreshRealSeconds": 1,
     "statsHistorySimSeconds": 900,
@@ -21,37 +32,137 @@
     ],
     "overpassTimeoutSeconds": 90
   },
+  "network": {
+    "deviceSnapDistanceM": 30,
+    "signalMergeDistanceM": 40,
+    "throughAngleDeg": 35,
+    "stopLineMarginM": 1.0
+  },
   "roadClasses": {
-    "motorway":       { "speedMph": 70, "lanesPerDirection": 2 },
-    "motorway_link":  { "speedMph": 45, "lanesPerDirection": 1 },
-    "trunk":          { "speedMph": 55, "lanesPerDirection": 2 },
-    "trunk_link":     { "speedMph": 35, "lanesPerDirection": 1 },
-    "primary":        { "speedMph": 45, "lanesPerDirection": 2 },
-    "primary_link":   { "speedMph": 35, "lanesPerDirection": 1 },
-    "secondary":      { "speedMph": 40, "lanesPerDirection": 1 },
-    "secondary_link": { "speedMph": 30, "lanesPerDirection": 1 },
-    "tertiary":       { "speedMph": 35, "lanesPerDirection": 1 },
-    "tertiary_link":  { "speedMph": 30, "lanesPerDirection": 1 },
-    "unclassified":   { "speedMph": 30, "lanesPerDirection": 1 },
-    "residential":    { "speedMph": 30, "lanesPerDirection": 1 },
-    "living_street":  { "speedMph": 30, "lanesPerDirection": 1 },
-    "service":        { "speedMph": 15, "lanesPerDirection": 1 }
+    "motorway": {
+      "speedMph": 70,
+      "lanesPerDirection": 2
+    },
+    "motorway_link": {
+      "speedMph": 45,
+      "lanesPerDirection": 1
+    },
+    "trunk": {
+      "speedMph": 55,
+      "lanesPerDirection": 2
+    },
+    "trunk_link": {
+      "speedMph": 35,
+      "lanesPerDirection": 1
+    },
+    "primary": {
+      "speedMph": 45,
+      "lanesPerDirection": 2
+    },
+    "primary_link": {
+      "speedMph": 35,
+      "lanesPerDirection": 1
+    },
+    "secondary": {
+      "speedMph": 40,
+      "lanesPerDirection": 1
+    },
+    "secondary_link": {
+      "speedMph": 30,
+      "lanesPerDirection": 1
+    },
+    "tertiary": {
+      "speedMph": 35,
+      "lanesPerDirection": 1
+    },
+    "tertiary_link": {
+      "speedMph": 30,
+      "lanesPerDirection": 1
+    },
+    "unclassified": {
+      "speedMph": 30,
+      "lanesPerDirection": 1
+    },
+    "residential": {
+      "speedMph": 30,
+      "lanesPerDirection": 1
+    },
+    "living_street": {
+      "speedMph": 30,
+      "lanesPerDirection": 1
+    },
+    "service": {
+      "speedMph": 15,
+      "lanesPerDirection": 1
+    }
   },
   "laneWidthMeters": 3.5,
   "vehicleTypes": {
-    "car":             { "label": "Car",               "lengthM": 4.6,  "widthM": 1.8, "maxAccel": 2.6, "comfortDecel": 2.5, "timeHeadway": 1.5, "heavy": false },
-    "pickup":          { "label": "Pickup/SUV",        "lengthM": 5.5,  "widthM": 2.0, "maxAccel": 2.2, "comfortDecel": 2.5, "timeHeadway": 1.5, "heavy": false },
-    "singleUnitTruck": { "label": "Single-unit truck", "lengthM": 9.0,  "widthM": 2.4, "maxAccel": 1.5, "comfortDecel": 2.0, "timeHeadway": 1.8, "heavy": true },
-    "tractorTrailer":  { "label": "Tractor-trailer",   "lengthM": 21.0, "widthM": 2.6, "maxAccel": 1.0, "comfortDecel": 1.8, "timeHeadway": 1.8, "heavy": true },
-    "bus":             { "label": "Bus",               "lengthM": 12.0, "widthM": 2.5, "maxAccel": 1.3, "comfortDecel": 2.0, "timeHeadway": 1.8, "heavy": true }
+    "car": {
+      "label": "Car",
+      "lengthM": 4.6,
+      "widthM": 1.8,
+      "maxAccel": 2.6,
+      "comfortDecel": 2.5,
+      "timeHeadway": 1.5,
+      "heavy": false
+    },
+    "pickup": {
+      "label": "Pickup/SUV",
+      "lengthM": 5.5,
+      "widthM": 2.0,
+      "maxAccel": 2.2,
+      "comfortDecel": 2.5,
+      "timeHeadway": 1.5,
+      "heavy": false
+    },
+    "singleUnitTruck": {
+      "label": "Single-unit truck",
+      "lengthM": 9.0,
+      "widthM": 2.4,
+      "maxAccel": 1.5,
+      "comfortDecel": 2.0,
+      "timeHeadway": 1.8,
+      "heavy": true
+    },
+    "tractorTrailer": {
+      "label": "Tractor-trailer",
+      "lengthM": 21.0,
+      "widthM": 2.6,
+      "maxAccel": 1.0,
+      "comfortDecel": 1.8,
+      "timeHeadway": 1.8,
+      "heavy": true
+    },
+    "bus": {
+      "label": "Bus",
+      "lengthM": 12.0,
+      "widthM": 2.5,
+      "maxAccel": 1.3,
+      "comfortDecel": 2.0,
+      "timeHeadway": 1.8,
+      "heavy": true
+    }
   },
-  "defaultVehicleMixPercent": { "car": 78, "pickup": 14, "singleUnitTruck": 4, "tractorTrailer": 3, "bus": 1 },
+  "defaultVehicleMixPercent": {
+    "car": 78,
+    "pickup": 14,
+    "singleUnitTruck": 4,
+    "tractorTrailer": 3,
+    "bus": 1
+  },
   "idm": {
     "minGapM": 2.0,
     "maxBrakingMps2": 7.0,
     "accelExponent": 4
   },
-  "desiredSpeedFactor": { "mean": 1.0, "stdDev": 0.08, "min": 0.8, "max": 1.2, "heavyMax": 1.0 },
+  "desiredSpeedFactor": {
+    "mean": 1.0,
+    "stdDev": 0.08,
+    "min": 0.8,
+    "max": 1.2,
+    "heavyMax": 1.0
+  },
   "laneChange": {
     "mandatoryLookaheadM": 150,
     "mobilPoliteness": 0.3,
@@ -67,7 +178,10 @@
     "rightOnRedAllowed": true,
     "leftOnRedOneWayAllowed": true
   },
-  "stopSign": { "minStopSeconds": 1.0, "startupGapSeconds": 2.0 },
+  "stopSign": {
+    "minStopSeconds": 1.0,
+    "startupGapSeconds": 2.0
+  },
   "gapAcceptance": {
     "criticalGapSeconds": {
       "leftFromMajor": 4.1,
@@ -75,11 +189,18 @@
       "throughFromMinor": 6.5,
       "leftFromMinor": 7.1
     },
-    "followUpHeadwaySeconds": { "min": 2.2, "max": 4.0 }
+    "followUpHeadwaySeconds": {
+      "min": 2.2,
+      "max": 4.0
+    }
   },
   "routing": {
     "turnProbabilities": {
-      "default": { "left": 0.2, "through": 0.6, "right": 0.2 }
+      "default": {
+        "left": 0.2,
+        "through": 0.6,
+        "right": 0.2
+      }
     }
   },
   "generator": {

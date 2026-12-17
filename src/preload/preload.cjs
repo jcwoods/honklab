@@ -5,6 +5,16 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('trafficApi', {
-  /** @returns {Promise<{name:string,version:string,electron:string,chrome:string,node:string,platform:string}>} */
   getAppInfo: () => ipcRenderer.invoke('app:info'),
+  /** @param {string} query */
+  searchPlaces: (query) => ipcRenderer.invoke('region:search', query),
+  listCachedRegions: () => ipcRenderer.invoke('region:list'),
+  /** @param {{ bbox: object, name: string, refresh?: boolean }} req */
+  loadRegion: (req) => ipcRenderer.invoke('region:load', req),
+  /** @param {(msg: string) => void} cb @returns {() => void} unsubscribe */
+  onRegionProgress: (cb) => {
+    const h = (_e, msg) => cb(msg);
+    ipcRenderer.on('region:progress', h);
+    return () => ipcRenderer.removeListener('region:progress', h);
+  },
 });
