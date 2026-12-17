@@ -78,16 +78,17 @@
 
     <nav id="toolbar" aria-label="Tools">
       <button class="tool active" data-tool="select" title="Select">⬚<span>Select</span></button>
-      <button class="tool" data-tool="signal" disabled title="Add signal (milestone 4)">🚦<span>Signal</span></button>
-      <button class="tool" data-tool="stop" disabled title="Add stop sign (milestone 4)">⯃<span>Stop</span></button>
-      <button class="tool" data-tool="yield" disabled title="Add yield sign (milestone 4)">▽<span>Yield</span></button>
-      <button class="tool" data-tool="flash" disabled title="Add flashing signal (milestone 4)">✺<span>Flashing</span></button>
+      <button class="tool" data-tool="signal" title="Add signal: click an intersection">🚦<span>Signal</span></button>
+      <button class="tool" data-tool="stop" title="Add stop sign: click an intersection">⯃<span>Stop</span></button>
+      <button class="tool" data-tool="yield" title="Add yield sign: click an intersection">▽<span>Yield</span></button>
+      <button class="tool" data-tool="flashing" title="Add flashing signal: click an intersection">✺<span>Flashing</span></button>
       <button class="tool" data-tool="generator" title="Add generator: click a road, on the side of the direction of travel">⊕<span>Generator</span></button>
       <button class="tool" data-tool="destination" disabled title="Add destination (milestone 6)">⚑<span>Destination</span></button>
     </nav>
 
     <main id="mapview">
       <canvas id="map"></canvas>
+      <div id="map-hint" class="map-hint" role="status" hidden></div>
       <div class="map-buttons">
         <button id="btn-fit" title="Fit the whole region in view">Fit region</button>
         <label class="chk"><input id="chk-lanes" type="checkbox" checked> Lane lines</label>
@@ -102,6 +103,7 @@
       </div>
       <div id="run-errors" class="run-errors" hidden></div>
       <section id="tab-inspector" class="tabpane">
+        <div id="dev-editor" class="dev-editor" hidden></div>
         <div id="gen-editor" hidden>
           <h2>Generator</h2>
           <div class="form">
@@ -140,6 +142,9 @@
         <h2>Generators</h2>
         <ul id="gen-list" class="rp-list"></ul>
         <p class="muted" id="gen-hint">Use the ⊕ tool and click a road to add one.</p>
+        <h2>Devices</h2>
+        <ul id="dev-list" class="rp-list dev-list"></ul>
+        <p class="muted" id="dev-hint">Intersections without a device follow the uncontrolled rules. Use the device tools and click an intersection to add one.</p>
 
         <h2>Import summary</h2>
         <div id="import-summary" class="muted">No region loaded.</div>

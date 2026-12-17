@@ -201,6 +201,17 @@
       "max": 4.0
     }
   },
+  "intersection": {
+    "$comment": "Right-of-way details not fixed by the spec (milestone 4 assumptions).",
+    "roundaboutEntryCriticalGapSeconds": 4.5,
+    "mergeCriticalGapSeconds": 3.0,
+    "arrivalTieSeconds": 1.0,
+    "stopTieSeconds": 0.5,
+    "standoffSeconds": 3.0,
+    "atStopLineM": 2.5,
+    "stopRestM": 0.5,
+    "approachScanM": 150
+  },
   "routing": {
     "turnProbabilities": {
       "default": {

@@ -1,16 +1,19 @@
 // Renderer entry: region picker, simulation screen, worker, map view,
-// generators and statistics.
+// generators, control devices and statistics.
 
 import { addSeconds, formatClock, isLocalDateTime, toSimSeconds } from '../shared/time.js';
 import { metersToFeet, mpsToMph } from '../shared/units.js';
 import { parseRateCsv, toEngineGenerators, validateGenerators } from '../shared/generators.js';
 import { MapView } from './map-view.js';
+import { DeviceEditor, TYPE_NAMES, deviceTitle } from './device-editor.js';
+import { deviceAt, makeDevice, validateDevice } from '../sim/devices/devices.js';
 import { RegionPicker } from './region-picker.js';
 
 const $ = (id) => /** @type {any} */ (document.getElementById(id));
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const defaults = await (await fetch('../../config/defaults.json')).json();
+const rules = await (await fetch('../../config/rules-ga.json')).json();
 const sim = defaults.simulation;
 const TYPE_KEYS = Object.keys(defaults.vehicleTypes);
 
@@ -24,11 +27,14 @@ const scenario = {
   defaultMix: { ...defaults.defaultVehicleMixPercent },
   /** @type {import('../shared/generators.js').GeneratorSettings[]} */
   generators: [],
+  /** Control devices: imported from the map, then edited (src/sim/devices/devices.js). */
+  devices: /** @type {any[]} */ ([]),
   region: /** @type {null | { name: string, bbox: any, fetchedAt: string, fromCache: boolean }} */ (null),
 };
 /** @type {any} */
 let network = null;
 let selectedGen = /** @type {string | null} */ (null);
+let selectedDev = /** @type {number | null} */ (null);
 let tool = 'select';
 let running = false;
 let simTime = 0;
@@ -49,7 +55,7 @@ let pendingNetwork = null;
 
 worker.onmessage = (e) => {
   const msg = e.data;
-  if (msg.type === 'network') { pendingNetwork?.resolve(msg.network); pendingNetwork = null; return; }
+  if (msg.type === 'network') { pendingNetwork?.resolve(msg); pendingNetwork = null; return; }
   if (msg.type === 'error') { pendingNetwork?.reject(new Error(msg.message)); pendingNetwork = null; return; }
   if (msg.type !== 'frame') return;
   const { snapshot, achieved, buffer, stats } = msg;
@@ -68,13 +74,15 @@ worker.onmessage = (e) => {
     $('speed-achieved').textContent = '—';
     $('speed-warning').hidden = true;
   }
+  mapView.signalStates = new Map(msg.signals.map((x) => [x.id, x]));
   mapView.setVehicles(buffer);
+  if (selectedDev !== null) devEditor.live(mapView.signalStates.get(selectedDev) ?? null);
   if (stats) renderStats(stats);
 };
 
 worker.postMessage({
   type: 'init',
-  options: { startTime: scenario.startTime, seed: scenario.seed, timestep: sim.timestepSeconds, config: defaults },
+  options: { startTime: scenario.startTime, seed: scenario.seed, timestep: sim.timestepSeconds, config: defaults, rules },
 });
 worker.postMessage({ type: 'speed', speed: requestedSpeed });
 $('scenario-name').textContent = scenario.name;
@@ -113,8 +121,27 @@ mapView.onClick = ([wx, wy], [sx, sy]) => {
     setTool('select');
     return;
   }
-  selectGenerator(mapView.hitGenerator(sx, sy));
+  if (['signal', 'stop', 'yield', 'flashing'].includes(tool)) {
+    placeDevice(tool, sx, sy);
+    return;
+  }
+  const g = mapView.hitGenerator(sx, sy);
+  if (g) { selectGenerator(g); return; }
+  const d = mapView.hitDevice(sx, sy);
+  if (d !== null) { selectDevice(d); return; }
+  selectGenerator(null);
+  selectDevice(null);
 };
+
+let hintTimer = 0;
+/** Short message over the map. */
+function hint(text) {
+  const el = $('map-hint');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { el.hidden = true; }, 4000);
+}
 
 function setTool(t) {
   tool = t;
@@ -127,8 +154,12 @@ for (const b of document.querySelectorAll('.tool')) b.addEventListener('click', 
 const picker = new RegionPicker(defaults.region, async ({ bbox, name, refresh }) => {
   const res = await window.trafficApi.loadRegion({ bbox, name, refresh });
   picker.progress('Building road network…');
-  const net = await buildInWorker(res.data, bbox);
+  const built = await buildInWorker(res.data, bbox);
+  const net = built.network;
   network = net;
+  // Devices start as imported (spec 4); edits apply to this region only.
+  scenario.devices = built.devices;
+  selectDevice(null);
   scenario.region = { name: res.meta.name, bbox, fetchedAt: res.meta.fetchedAt, fromCache: res.fromCache };
   // Generators belong to a road network; a new region starts without them.
   scenario.generators = [];
@@ -136,6 +167,7 @@ const picker = new RegionPicker(defaults.region, async ({ bbox, name, refresh })
   sendGenerators();
   mapView.setNetwork(net);
   syncGeneratorsToMap();
+  syncDevices();
   renderSummary(net);
   $('region-name').textContent = res.meta.name;
   showScreen('sim');
@@ -206,6 +238,7 @@ function addGenerator(link, s) {
 
 function selectGenerator(id) {
   selectedGen = id;
+  if (id) selectDevice(null);
   syncGeneratorsToMap();
   renderGeneratorEditor();
   if (id) activateTab('inspector');
@@ -296,6 +329,79 @@ $('gen-delete').onclick = () => {
   selectGenerator(null);
 };
 
+// ---- Control devices -----------------------------------------------------------------
+const devEditor = new DeviceEditor($('dev-editor'), {
+  cfg: defaults,
+  getNet: () => network,
+  onEdit: (dev, structural) => {
+    scenario.devices = scenario.devices.map((d) => (d.id === dev.id ? dev : d));
+    sendDevices(structural);
+    devEditor.show(dev);
+    syncDevices();
+  },
+  onDelete: (dev) => {
+    if (!confirm(`Delete the ${TYPE_NAMES[dev.type].toLowerCase()} at ${deviceTitle(network, dev).split(' · ')[1]}? The intersection becomes uncontrolled.`)) return;
+    scenario.devices = scenario.devices.filter((d) => d.id !== dev.id);
+    sendDevices(true);
+    selectDevice(null);
+  },
+});
+
+/**
+ * Send devices to the engine. Structural changes (type, phases, which
+ * approaches have signs) pause the run and apply now with vehicles kept in
+ * place; timing changes apply at the next cycle or arrival (spec 4).
+ */
+function sendDevices(structural) {
+  worker.postMessage({ type: structural ? 'setDevices' : 'updateDeviceTiming', devices: scenario.devices });
+  showRunErrors([]);
+}
+
+function selectDevice(id) {
+  selectedDev = id;
+  if (id !== null) { selectedGen = null; syncGeneratorsToMap(); renderGeneratorEditor(); activateTab('inspector'); }
+  const dev = scenario.devices.find((d) => d.id === id) ?? null;
+  devEditor.show(dev);
+  if (dev) devEditor.live(mapView.signalStates.get(dev.id) ?? null);
+  syncDevices();
+}
+
+function syncDevices() {
+  mapView.devices = scenario.devices;
+  mapView.selectedDevice = selectedDev;
+  mapView.invalidate();
+  if (!network) { $('dev-list').replaceChildren(); return; }
+  const order = { signal: 0, flashing: 1, stop: 2, yield: 3, roundabout: 4 };
+  const sorted = [...scenario.devices].sort((a, b) => order[a.type] - order[b.type] || a.id - b.id);
+  $('dev-list').replaceChildren(...sorted.map((d) => {
+    const li = document.createElement('li');
+    li.classList.toggle('selected', d.id === selectedDev);
+    const bad = validateDevice(network, defaults, d).length > 0;
+    li.textContent = `${bad ? '⚠ ' : ''}${deviceTitle(network, d)}`;
+    li.onclick = () => selectDevice(d.id);
+    return li;
+  }));
+}
+
+/** Add-device tools: only at intersections; ask before replacing (spec 4). */
+function placeDevice(type, sx, sy) {
+  const node = mapView.hitJunction(sx, sy);
+  if (node === null) {
+    hint(mapView.nearestNode(sx, sy) !== null ? 'Devices can only be placed at intersections, not mid-block.' : 'Click an intersection to place the device.');
+    return;
+  }
+  const existing = deviceAt(scenario.devices, node);
+  if (existing?.type === 'roundabout') { hint('This junction is part of a roundabout, which comes from the map and cannot be replaced.'); return; }
+  const where = deviceTitle(network, { type, nodes: existing ? existing.nodes : [node] }).split(' · ')[1];
+  if (existing && !confirm(`Replace the ${TYPE_NAMES[existing.type].toLowerCase()} at ${where} with a ${TYPE_NAMES[type].toLowerCase()}?`)) return;
+  const id = scenario.devices.reduce((m, d) => Math.max(m, d.id), -1) + 1;
+  const dev = makeDevice(network, defaults, /** @type {any} */ (type), node, id);
+  scenario.devices = [...scenario.devices.filter((d) => d !== existing), dev];
+  sendDevices(true);
+  setTool('select');
+  selectDevice(id);
+}
+
 // ---- Tabs, statistics, validation ---------------------------------------------------
 function activateTab(name) {
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
@@ -363,13 +469,17 @@ function renderSummary(net) {
       ${row('Mini roundabouts', `${dn.mini_roundabout.raw} · ${attached('mini_roundabout')} · ${dn.mini_roundabout.skipped}`)}
     </table>
     ${warnings.map((w) => `<p class="sum-warn">⚠ ${esc(w)}</p>`).join('')}
-    <p class="muted">${r.fromCache ? 'Opened from cache' : 'Downloaded'} · data from ${new Date(r.fetchedAt).toLocaleString()}.
-    Signals, signs and roundabouts are shown but not yet obeyed (milestone 4); intersections are taken one vehicle at a time.</p>`;
+    <p class="muted">${r.fromCache ? 'Opened from cache' : 'Downloaded'} · data from ${new Date(r.fetchedAt).toLocaleString()}.</p>`;
 }
 
 // ---- Controls ------------------------------------------------------------------
 function canRun() {
   const errs = validateGenerators(scenario.generators, network, scenario.startTime);
+  if (network) {
+    for (const d of scenario.devices) {
+      for (const m of validateDevice(network, defaults, d)) errs.push(`${deviceTitle(network, d)}: ${m}`);
+    }
+  }
   showRunErrors(errs);
   if (errs.length) activateTab('inspector');
   return errs.length === 0;
@@ -420,4 +530,4 @@ $('about').textContent =
 showScreen('region');
 document.body.dataset.ready = '1';
 // Exposed for automated demos and screenshots only.
-window.__trafficsim = { addGenerator, scenario, setSpeed, mapView, get network() { return network; } };
+window.__trafficsim = { addGenerator, selectDevice, scenario, setSpeed, mapView, get network() { return network; } };

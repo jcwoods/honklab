@@ -30,12 +30,14 @@ See `Traffic flow simulator specification.md` for the full specification.
 | 1. Scaffold | Done |
 | 2. Region and map | Done |
 | 3. Core simulation | Done |
-| 4. Devices and editor | Next |
+| 4. Devices and editor | Done |
 | 5–7 | Not started |
 
-Until milestone 4, signals and signs are drawn but not obeyed: each intersection
-is crossed by one vehicle (or one reserved chain of short links) at a time, and
-vehicles only enter when there is room beyond it.
+Junctions follow the Georgia rules of spec section 6: signals (with yellow,
+turn on red and protected or permissive lefts), stop and all-way stop, yield,
+flashing signals, uncontrolled intersections, roundabouts and merges. The
+passing-lane law needs multi-lane roads and arrives with milestone 5; until
+then every road is driven single file in its right-hand lane.
 
 ## Quick demo
 
@@ -43,3 +45,8 @@ vehicles only enter when there is room beyond it.
 2. Pick the ⊕ **Generator** tool and click a road on the side of the direction of travel.
 3. Press **Play**; change the speed, **Step**, **Reset**, or **Go to** a time of day.
 4. The **Statistics** tab shows vehicle counts and per-generator insertion results.
+5. Click a signal or sign to edit it in the Inspector, or use the 🚦 ⯃ ▽ ✺ tools and
+   click an intersection to add one. Signal heads show live colors while running.
+
+Screenshot test aid: `TRAFFICSIM_SCREENSHOT=out.png npm start -- --ozone-platform=x11`
+(on Wayland, Electron's page capture can return a stale frame).

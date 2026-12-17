@@ -5,6 +5,7 @@
 import { Engine } from '../sim/engine.js';
 import { Pacer } from '../sim/pacer.js';
 import { buildNetwork } from '../sim/network/build.js';
+import { initDevices } from '../sim/devices/devices.js';
 
 const TICK_MS = 16;      // aim for one frame per display refresh
 const BUDGET_MS = 12;    // max compute per tick, keeps the worker responsive
@@ -37,7 +38,7 @@ function postFrame(forceStats = false) {
   if (!engine) return;
   const buffer = engine.renderBuffer();
   const now = performance.now();
-  const msg = { type: 'frame', snapshot: engine.snapshot(), running, achieved, buffer, stats: null };
+  const msg = { type: 'frame', snapshot: engine.snapshot(), running, achieved, buffer, signals: engine.signalStates(), stats: null };
   if (forceStats || now - lastStats >= STATS_MS) {
     msg.stats = engine.statistics();
     lastStats = now;
@@ -105,8 +106,9 @@ self.onmessage = (e) => {
       stop();
       try {
         const network = buildNetwork(msg.osm, msg.bbox, msg.config);
-        engine?.setNetwork(network);
-        self.postMessage({ type: 'network', network });
+        const devices = initDevices(network, msg.config);
+        engine?.setNetwork(network, devices);
+        self.postMessage({ type: 'network', network, devices });
         postFrame(true);
       } catch (err) {
         self.postMessage({ type: 'error', message: `Could not build the road network: ${err.message}` });
@@ -125,6 +127,20 @@ self.onmessage = (e) => {
         engine.setSeed(msg.seed);
       }
       postFrame(true);
+      break;
+    case 'setDevices':
+      // A device type or phase-structure change (spec 4): pause first; the
+      // new control applies now and vehicles stay where they are.
+      endJump();
+      stop();
+      engine?.setDevices(msg.devices);
+      postFrame(true);
+      break;
+    case 'updateDeviceTiming':
+      // Timing edits: signals switch at their next cycle, signs at the next
+      // arrival. The run keeps going.
+      engine?.updateDeviceTiming(msg.devices);
+      if (!running) postFrame(true);
       break;
     case 'play': start(); break;
     case 'pause': endJump(); stop(); break;

@@ -74,20 +74,31 @@ describe('Atlanta Midtown with boundary generators', () => {
 
   it('has generators to test with', () => expect(gens.length).toBeGreaterThanOrEqual(5));
 
-  it('never overlaps vehicles and conserves them, every step for 600 s', () => {
-    const e = make();
+  it('never overlaps vehicles or crosses paths in a junction, and conserves them, every step for 600 s', () => {
+    const e = new Engine({ startTime: START, seed: 7, network: atlanta, config: cfg, generators: gens, log: true });
     let maxActive = 0;
     for (let i = 0; i < 6000; i++) {
       e.step();
       const ov = e.overlaps();
       if (ov.length) throw new Error(`overlap at step ${i + 1}: ${JSON.stringify(ov)}`);
+      const cc = e.claimConflicts();
+      if (cc.length) throw new Error(`conflicting claims at step ${i + 1}: ${JSON.stringify(cc)}`);
       const s = e.snapshot();
       expect(s.spawned).toBe(s.active + s.completed + s.timedOut);
       maxActive = Math.max(maxActive, s.active);
     }
     expect(maxActive).toBeGreaterThan(50);
     expect(e.snapshot().completed).toBeGreaterThan(100);
-  });
+    // Imported signals and signs are obeyed (no red-light running, full stops).
+    const cross = e.events.filter((x) => x.type === 'cross');
+    expect(cross.some((x) => x.control === 'signal')).toBe(true);
+    expect(cross.some((x) => x.control === 'stop')).toBe(true);
+    const minStop = cfg.stopSign.minStopSeconds - 1e-6;
+    const bad = cross.filter((x) => !x.claimed
+      || (x.color === 'red' && !x.yellowGo && !(x.turnOnRed && x.stoppedFor >= minStop))
+      || (x.control === 'stop' && x.stoppedFor < minStop));
+    expect(bad).toEqual([]);
+  }, 30000);
 
   it('gives identical state at t = 600 s for the same seed', () => {
     const a = make();
@@ -129,7 +140,7 @@ describe('Atlanta Midtown with boundary generators', () => {
       expect(s.waiting, `seed ${seed}`).toBe(0);
       expect(s.spawned).toBe(s.completed + s.timedOut);
     }
-  });
+  }, 30000);
 
   it('random-turn vehicles do not get trapped in roads with no way out', () => {
     const e = make();

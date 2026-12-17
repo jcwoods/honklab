@@ -37,6 +37,11 @@ export class MapView {
     this.selectedGenerator = /** @type {string | null} */ (null);
     /** @type {{ x: number, y: number }[]} */
     this.gridlocks = [];
+    /** Editable devices (scenario), drawn instead of the imported ones. */
+    this.devices = /** @type {any[]} */ ([]);
+    this.selectedDevice = /** @type {number | null} */ (null);
+    /** Live signal states by device id (from the engine). */
+    this.signalStates = /** @type {Map<number, any>} */ (new Map());
     /** Called on a click (not a drag) with world and screen coordinates. */
     this.onClick = /** @type {((w: [number, number], sc: [number, number]) => void) | null} */ (null);
     this.dirty = true;
@@ -55,6 +60,9 @@ export class MapView {
   setNetwork(net) {
     this.net = net;
     this.vehicles = new Float32Array(0);
+    this.devices = [];
+    this.selectedDevice = null;
+    this.signalStates = new Map();
     // Travel-order geometry per link, for placing markers along a link.
     this.linkGeom = net.links.map((l) => {
       const e = net.edges[l.edge];
@@ -183,6 +191,7 @@ export class MapView {
       for (const e of this.net.edges) this.#drawLaneLines(e);
     }
 
+    this.#drawSelection();
     this.#drawDevices();
     this.#drawGenerators();
     this.#drawVehicles();
@@ -388,7 +397,7 @@ export class MapView {
     const { scale } = this.view;
     const size = Math.max(5, Math.min(14, 2.5 * scale));
     const detailed = scale >= 1.2;
-    for (const d of this.net.devices) {
+    for (const d of this.devices) {
       if (d.type === 'roundabout') {
         const [cx, cy] = this.#centroid(d.nodes);
         const [sx, sy] = this.toScreen(cx, cy);
@@ -400,27 +409,132 @@ export class MapView {
         continue;
       }
       if (d.type === 'signal') {
-        const [cx, cy] = this.#centroid(d.nodes);
-        const [sx, sy] = this.toScreen(cx, cy);
-        drawSignalIcon(ctx, sx, sy, size);
-        if (detailed) {
-          for (const a of d.approaches) {
-            const [ax, ay] = this.toScreen(...this.#approachPoint(a));
-            ctx.fillStyle = '#9aa0a6';
-            ctx.beginPath();
-            ctx.arc(ax, ay, Math.max(2.5, size * 0.3), 0, Math.PI * 2);
-            ctx.fill();
-          }
+        const live = this.signalStates.get(d.id);
+        if (!detailed || !live) {
+          const [cx, cy] = this.#centroid(d.nodes);
+          const [sx, sy] = this.toScreen(cx, cy);
+          drawSignalIcon(ctx, sx, sy, size);
+        }
+        if (detailed) for (const a of d.approaches) this.#drawSignalHead(a, live, size);
+        continue;
+      }
+      if (d.type === 'flashing') {
+        for (const a of d.approaches) {
+          const [ax, ay] = this.toScreen(...this.#approachPoint(a.link));
+          drawFlasher(ctx, ax, ay, Math.max(3, size * 0.4), a.color === 'red' ? '#e74c3c' : '#f1c40f');
         }
         continue;
       }
       // Stop and yield signs: one symbol per controlled approach.
       for (const a of d.approaches) {
+        if (a.control === 'none') continue;
         const [ax, ay] = this.toScreen(...this.#approachPoint(a.link, 2));
         if (a.control === 'stop') drawStopSign(ctx, ax, ay, size * 0.7);
         else drawYieldSign(ctx, ax, ay, size * 0.8);
       }
     }
+  }
+
+  /**
+   * One signal head per approach at its stop line: a lamp per turn
+   * (left, through, right from the driver's view), in the live color.
+   */
+  #drawSignalHead(link, live, size) {
+    const ctx = this.ctx;
+    const head = live?.heads.find((h) => h.link === link);
+    const turns = head ? ['left', 'uturn', 'through', 'right'].filter((t) => t in head.colors) : ['through'];
+    const l = this.net.links[link];
+    const a = (l.headingEnd * Math.PI) / 180;
+    const [px, py] = this.#approachPoint(link);
+    const r = Math.max(2.5, size * 0.3);
+    const gap = (2.2 * r) / this.view.scale; // meters between lamps
+    // Lamps run across the lane, left to right as the driver sees them.
+    const lx = -Math.sin(a);
+    const ly = Math.cos(a);
+    const shown = turns.filter((t) => t !== 'uturn' || !turns.includes('left'));
+    shown.forEach((t, i) => {
+      const k = (shown.length - 1) / 2 - i;
+      const [sx, sy] = this.toScreen(px + lx * gap * k, py + ly * gap * k);
+      const color = head ? head.colors[t] : null;
+      ctx.fillStyle = color === 'green' ? '#2ecc71' : color === 'yellow' ? '#f1c40f' : color === 'red' ? '#e74c3c' : '#9aa0a6';
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  }
+
+  /** Highlight the selected device's junction and approaches. */
+  #drawSelection() {
+    const d = this.devices.find((x) => x.id === this.selectedDevice);
+    if (!d) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(80, 200, 255, 0.55)';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(6, this.laneWidth * 1.6 * this.view.scale);
+    for (const a of d.approaches) {
+      const link = typeof a === 'number' ? a : a.link;
+      const g = this.linkGeom[link];
+      const total = g.cum[g.cum.length - 1];
+      const from = Math.max(0, total - 40);
+      const pts = [];
+      for (let s = from; s <= total; s += 4) { const p = this.pointOnLink(link, s); pts.push([p.x, p.y]); }
+      const end = this.pointOnLink(link, total);
+      pts.push([end.x, end.y]);
+      this.#strokePolyline(pts);
+    }
+    const [cx, cy] = this.#centroid(d.nodes);
+    const [sx, sy] = this.toScreen(cx, cy);
+    ctx.strokeStyle = '#50c8ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(sx, sy, Math.max(14, 12 * this.view.scale), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Junction node under a screen point (within `radius` pixels), or null.
+   * Considers intersection nodes and nodes that carry a device.
+   */
+  hitJunction(sx, sy, radius = 20) {
+    if (!this.net) return null;
+    const devNodes = new Set(this.devices.flatMap((d) => d.nodes));
+    let best = null;
+    for (const n of this.net.nodes) {
+      if (n.kind !== 'intersection' && !devNodes.has(n.id)) continue;
+      const [x, y] = this.toScreen(n.x, n.y);
+      const d = Math.hypot(x - sx, y - sy);
+      if (d <= radius && (!best || d < best.d)) best = { node: n.id, d };
+    }
+    return best ? best.node : null;
+  }
+
+  /** Node nearest a screen point regardless of kind (for messages), or null. */
+  nearestNode(sx, sy, radius = 20) {
+    if (!this.net) return null;
+    let best = null;
+    for (const n of this.net.nodes) {
+      const [x, y] = this.toScreen(n.x, n.y);
+      const d = Math.hypot(x - sx, y - sy);
+      if (d <= radius && (!best || d < best.d)) best = { node: n.id, d };
+    }
+    return best ? best.node : null;
+  }
+
+  /** Device under a screen point (its junction, or the signal icon of a cluster), or null. */
+  hitDevice(sx, sy) {
+    const node = this.hitJunction(sx, sy, 16);
+    for (const d of this.devices) {
+      if (node !== null && d.nodes.includes(node)) return d.id;
+      const [cx, cy] = this.#centroid(d.nodes);
+      const [x, y] = this.toScreen(cx, cy);
+      if (Math.hypot(x - sx, y - sy) < 14) return d.id;
+    }
+    return null;
   }
 
   #centroid(nodeIds) {
@@ -470,6 +584,21 @@ function drawSignalIcon(ctx, x, y, s) {
     ctx.arc(x, y - h / 3 + (i * h) / 3, s * 0.25, 0, Math.PI * 2);
     ctx.fill();
   });
+}
+
+/** Flashing beacon: a lamp with a halo. */
+function drawFlasher(ctx, x, y, r, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([2, 2]);
+  ctx.beginPath();
+  ctx.arc(x, y, r * 1.8, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawStopSign(ctx, x, y, r) {

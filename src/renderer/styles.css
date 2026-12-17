@@ -18,7 +18,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 #sim-screen {
   height: 100%;
   display: grid;
-  grid-template-columns: 72px 1fr 320px;
+  grid-template-columns: 72px 1fr 360px;
   grid-template-rows: 64px 1fr 28px;
   grid-template-areas:
     "top top top"
@@ -142,3 +142,27 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .jump input { width: 110px; }
 /* Vehicle type swatches: keep in sync with TYPE_COLORS in map-view.js. */
 .vt0 { color: #4f8cff; } .vt1 { color: #a77bff; } .vt2 { color: #f0a030; } .vt3 { color: #e05a5a; } .vt4 { color: #2fbf8f; }
+
+/* ---- Device editor ---- */
+.map-hint { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: rgba(20,20,24,0.92);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; font-size: 13px; max-width: 80%; }
+.dev-editor h3 { font-size: 12px; color: var(--muted); margin: 12px 0 6px; font-weight: 600; }
+.dev-where { margin: -4px 0 6px; font-size: 13px; }
+.dev-live { min-height: 1.5em; }
+.ring-wrap { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; }
+.ring-info { font-size: 13px; color: var(--muted); }
+.ring-info b { color: var(--text); }
+.phase-table, .dev-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.phase-table th, .dev-table th { color: var(--muted); font-weight: 500; text-align: left; padding: 2px 3px; }
+.phase-table td, .dev-table td { padding: 2px 3px; }
+.phase-table th:not(:first-child), .phase-table td:not(:first-child) { text-align: center; }
+.phase-table tr.appr td { padding-top: 6px; color: var(--text); font-weight: 600; }
+.phase-table td.mv { padding-left: 12px; color: var(--muted); }
+.phase-table tr.tm td:first-child { color: var(--muted); }
+.phase-table input[type=number] { width: 52px; padding: 2px 4px; font-size: 12px; }
+.dev-table input[type=number] { width: 52px; padding: 2px 4px; font-size: 12px; }
+.dev-table select { padding: 2px 4px; font-size: 12px; }
+.dev-table td:first-child { overflow-wrap: anywhere; }
+button.mini { padding: 0 6px; font-size: 11px; line-height: 18px; }
+.dev-errors { margin: 8px 0; padding: 6px 8px 6px 22px; border-radius: 6px; background: #4a1f22; color: #ffd6d8; font-size: 12px; }
+.dev-list { max-height: 220px; overflow-y: auto; }
