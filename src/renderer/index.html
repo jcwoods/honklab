@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
+  <title>Traffic Flow Simulator</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="topbar">
+    <div id="scenario-name" title="Scenario name">Untitled scenario</div>
+    <div id="clock" aria-live="off">
+      <span id="clock-time">--:--:--</span>
+      <span id="clock-day"></span>
+    </div>
+    <div id="controls" role="group" aria-label="Simulation controls">
+      <button id="btn-play" title="Play">▶ Play</button>
+      <button id="btn-pause" title="Pause" disabled>⏸ Pause</button>
+      <button id="btn-step" title="Step one simulated second">⏭ Step</button>
+      <button id="btn-reset" title="Reset to scenario start">⟲ Reset</button>
+    </div>
+    <div id="speed" role="group" aria-label="Speed">
+      <label for="speed-select">Speed</label>
+      <select id="speed-select"></select>
+      <input id="speed-custom" type="number" min="0.01" step="0.01" placeholder="custom ×" title="Custom multiplier">
+      <span id="speed-achieved" title="Achieved speed">—</span>
+      <span id="speed-warning" hidden title="The simulation cannot keep up with the requested speed">can't keep up</span>
+    </div>
+  </header>
+
+  <nav id="toolbar" aria-label="Tools">
+    <button class="tool active" data-tool="select" title="Select">⬚<span>Select</span></button>
+    <button class="tool" data-tool="signal" disabled title="Add signal (milestone 4)">🚦<span>Signal</span></button>
+    <button class="tool" data-tool="stop" disabled title="Add stop sign (milestone 4)">⯃<span>Stop</span></button>
+    <button class="tool" data-tool="yield" disabled title="Add yield sign (milestone 4)">▽<span>Yield</span></button>
+    <button class="tool" data-tool="flash" disabled title="Add flashing signal (milestone 4)">✺<span>Flashing</span></button>
+    <button class="tool" data-tool="generator" disabled title="Add generator (milestone 3)">⊕<span>Generator</span></button>
+    <button class="tool" data-tool="destination" disabled title="Add destination (milestone 6)">⚑<span>Destination</span></button>
+  </nav>
+
+  <main id="mapview">
+    <canvas id="map"></canvas>
+  </main>
+
+  <aside id="panel">
+    <div class="tabs" role="tablist">
+      <button class="tab active" role="tab">Inspector</button>
+      <button class="tab" role="tab">Statistics</button>
+    </div>
+    <section id="inspector">
+      <h2>Engine</h2>
+      <dl>
+        <dt>Simulated time</dt><dd id="ins-simtime">0.0 s</dd>
+        <dt>Steps</dt><dd id="ins-steps">0</dd>
+        <dt>Timestep</dt><dd id="ins-dt">—</dd>
+        <dt>Seed</dt><dd id="ins-seed">—</dd>
+        <dt>RNG state</dt><dd id="ins-rng">—</dd>
+      </dl>
+      <h2>About</h2>
+      <p id="about" class="muted"></p>
+    </section>
+  </aside>
+
+  <footer id="bottombar">
+    <span id="region-name">No region loaded</span>
+    <span id="zoom">Zoom —</span>
+    <span id="vehicle-count">0 vehicles</span>
+    <span class="spacer"></span>
+    <span id="attribution">© OpenStreetMap contributors</span>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

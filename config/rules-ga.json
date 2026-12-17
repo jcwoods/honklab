@@ -1,0 +1,13 @@
+{
+  "$comment": "Georgia traffic-rule parameters (O.C.G.A. Title 40, Chapter 6; MUTCD). Another state can be added as a sibling file.",
+  "state": "GA",
+  "drivingSide": "right",
+  "passingLaneLaw": true,
+  "rightTurnOnRed": { "allowed": true, "requiresFullStop": true },
+  "leftTurnOnRed": { "allowed": true, "onlyOneWayToOneWay": true, "requiresFullStop": true },
+  "yellow": { "stopIfDecelAtMostComfortable": true },
+  "allWayStop": { "firstStoppedGoesFirst": true, "tieYieldsToRight": true, "throughBeforeOpposingLeft": true },
+  "uncontrolled": { "yieldToVehicleInIntersection": true, "tieYieldsToRight": true, "leftYieldsToOncoming": true },
+  "roundabout": { "circulation": "counterclockwise", "enteringYieldsToCirculating": true },
+  "statutorySpeedLimitsMph": { "urbanOrResidential": 30, "other": 55, "interstate": 70 }
+}
