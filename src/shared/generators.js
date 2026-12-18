@@ -3,6 +3,7 @@
 
 import { isLocalDateTime, toSimSeconds } from './time.js';
 import { mixIsValid, mixTotal } from './mix.js';
+import { destTargets, destinationProblems } from '../sim/routing.js';
 
 /**
  * @typedef {object} GeneratorSettings
@@ -17,6 +18,9 @@ import { mixIsValid, mixTotal } from './mix.js';
  * @property {string} stop        Local "YYYY-MM-DDTHH:MM".
  * @property {{ intervalMinutes: number, rows: { start: string, count: number }[] } | null} series
  * @property {Record<string, number>} mix  Percent per vehicle type.
+ * @property {'random'|'destinations'} [routing]  Default 'random'.
+ * @property {{left:number, through:number, right:number} | null} [turnProbs]  Own turn probabilities (random mode); null: road-class defaults.
+ * @property {Record<string, number>} [destWeights]  Weight per destination id (destination mode).
  */
 
 /**
@@ -51,9 +55,10 @@ export function parseRateCsv(text, scenarioStart) {
  * @param {GeneratorSettings[]} gens
  * @param {any} network
  * @param {string} scenarioStart
+ * @param {import('../sim/routing.js').Destination[]} [destinations]
  * @returns {string[]}
  */
-export function validateGenerators(gens, network, scenarioStart) {
+export function validateGenerators(gens, network, scenarioStart, destinations = []) {
   const errs = [];
   for (const g of gens) {
     if (!g.enabled) continue;
@@ -71,6 +76,16 @@ export function validateGenerators(gens, network, scenarioStart) {
     const link = network?.links[g.link];
     if (!link) errs.push(`${who}: its location is not on a drivable road.`);
     else if (!(g.s >= 0 && g.s <= link.length)) errs.push(`${who}: its location is off the road segment.`);
+    if (g.routing === 'destinations') {
+      if (destinations.length === 0) errs.push(`${who}: uses fixed destinations, but none are placed.`);
+      else if (link) for (const m of destinationProblems(network, g.link, g.s, destinations, g.destWeights ?? {})) errs.push(`${who}: ${m}`);
+    } else if (g.turnProbs) {
+      const p = g.turnProbs;
+      const vals = [p.left, p.through, p.right];
+      if (vals.some((x) => !(Number.isFinite(x) && x >= 0)) || vals.every((x) => x === 0)) {
+        errs.push(`${who}: turn probabilities must be numbers ≥ 0, not all 0.`);
+      }
+    }
   }
   if (scenarioStart && !isLocalDateTime(scenarioStart)) errs.push('The scenario start time is invalid.');
   return errs;
@@ -79,14 +94,22 @@ export function validateGenerators(gens, network, scenarioStart) {
 /**
  * Engine definitions for the enabled generators.
  * @param {GeneratorSettings[]} gens @param {string} scenarioStart
+ * @param {any} [network]  Needed for destination mode.
+ * @param {import('../sim/routing.js').Destination[]} [destinations]
  */
-export function toEngineGenerators(gens, scenarioStart) {
+export function toEngineGenerators(gens, scenarioStart, network = null, destinations = []) {
   return gens.map((g) => ({
     id: g.id,
     name: g.name,
     link: g.link,
     s: g.s,
     enabled: g.enabled,
+    routing: g.routing === 'destinations' && network
+      ? {
+        mode: /** @type {const} */ ('destinations'),
+        dests: destinations.map((d) => ({ id: d.id, weight: g.destWeights?.[d.id] ?? 0, targets: destTargets(network, d) })),
+      }
+      : { mode: /** @type {const} */ ('random'), turnProbs: g.turnProbs ?? null },
     timing: {
       start: toSimSeconds(scenarioStart, g.start),
       stop: toSimSeconds(scenarioStart, g.stop),

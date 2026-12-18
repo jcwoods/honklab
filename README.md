@@ -32,7 +32,8 @@ See `Traffic flow simulator specification.md` for the full specification.
 | 3. Core simulation | Done |
 | 4. Devices and editor | Done |
 | 5. Lanes and vehicle types | Done |
-| 6–7 | Not started |
+| 6. Routing modes | Done |
+| 7 | Not started |
 
 Junctions follow the Georgia rules of spec section 6: signals (with yellow,
 turn on red and protected or permissive lefts), stop and all-way stop, yield,
@@ -45,6 +46,12 @@ keep right when overtaken in the left lane (Georgia passing-lane law), and
 merge with an acceptable gap where a lane ends. A random-turn driver who cannot
 reach its lane takes a turn its lane serves instead.
 
+Routing is chosen per generator (`src/sim/routing.js`): random turns with the
+probabilities for the road class (`routing.turnProbabilities` in the config) or
+the generator's own, or fixed destinations. Destination markers are shared by
+the scenario; each generator weights them. A vehicle picks one by weight and
+follows the fastest free-flow path, computed at insertion, with no rerouting.
+
 ## Quick demo
 
 1. `npm start`, search for a place (or type a bounding box) and click **Load region**.
@@ -56,6 +63,8 @@ reach its lane takes a turn its lane serves instead.
 6. Each generator has a vehicle mix editor (sliders and fields, Normalize, Reset to
    scenario default); the scenario's default mix is under **Scenario**. A mix that
    does not total 100% blocks the run.
+7. Use the ⚑ **Destination** tool on a road (or near a region edge for an exit), then
+   set a generator's routing to **Fixed destinations** and adjust its weights.
 
 Screenshot test aid: `TRAFFICSIM_SCREENSHOT=out.png npm start -- --ozone-platform=x11`
 (on Wayland, Electron's page capture can return a stale frame).

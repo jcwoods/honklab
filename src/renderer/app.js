@@ -31,12 +31,15 @@ const scenario = {
   generators: [],
   /** Control devices: imported from the map, then edited (src/sim/devices/devices.js). */
   devices: /** @type {any[]} */ ([]),
+  /** Destination markers for fixed-destination routing (src/sim/routing.js). */
+  destinations: /** @type {import('../sim/routing.js').Destination[]} */ ([]),
   region: /** @type {null | { name: string, bbox: any, fetchedAt: string, fromCache: boolean }} */ (null),
 };
 /** @type {any} */
 let network = null;
 let selectedGen = /** @type {string | null} */ (null);
 let selectedDev = /** @type {number | null} */ (null);
+let selectedDest = /** @type {string | null} */ (null);
 let tool = 'select';
 let running = false;
 let simTime = 0;
@@ -98,7 +101,10 @@ function buildInWorker(osm, bbox) {
 }
 
 function sendGenerators() {
-  worker.postMessage({ type: 'setGenerators', generators: toEngineGenerators(scenario.generators, scenario.startTime) });
+  worker.postMessage({
+    type: 'setGenerators',
+    generators: toEngineGenerators(scenario.generators, scenario.startTime, network, scenario.destinations),
+  });
   showRunErrors([]);
 }
 
@@ -123,16 +129,32 @@ mapView.onClick = ([wx, wy], [sx, sy]) => {
     setTool('select');
     return;
   }
+  if (tool === 'destination') {
+    const node = mapView.hitBoundary(sx, sy);
+    if (node !== null) {
+      if (!network.links.some((l) => l.to === node)) { hint('No road leaves the region here.'); return; }
+      addDestination({ kind: 'boundary', node });
+    } else {
+      const hit = mapView.snapToRoad(wx, wy);
+      if (!hit || hit.dist > 25) { hint('Click a road, or near a region edge for a boundary exit.'); return; }
+      addDestination({ kind: 'point', link: hit.link, s: Math.round(hit.s * 10) / 10 });
+    }
+    setTool('select');
+    return;
+  }
   if (['signal', 'stop', 'yield', 'flashing'].includes(tool)) {
     placeDevice(tool, sx, sy);
     return;
   }
   const g = mapView.hitGenerator(sx, sy);
   if (g) { selectGenerator(g); return; }
+  const ds = mapView.hitDestination(sx, sy);
+  if (ds) { selectDestination(ds); return; }
   const d = mapView.hitDevice(sx, sy);
   if (d !== null) { selectDevice(d); return; }
   selectGenerator(null);
   selectDevice(null);
+  selectDestination(null);
 };
 
 let hintTimer = 0;
@@ -165,9 +187,12 @@ const picker = new RegionPicker(defaults.region, async ({ bbox, name, refresh })
   scenario.region = { name: res.meta.name, bbox, fetchedAt: res.meta.fetchedAt, fromCache: res.fromCache };
   // Generators belong to a road network; a new region starts without them.
   scenario.generators = [];
+  scenario.destinations = [];
   selectGenerator(null);
+  selectDestination(null);
   sendGenerators();
   mapView.setNetwork(net);
+  syncDestinations();
   syncGeneratorsToMap();
   syncDevices();
   renderSummary(net);
@@ -243,6 +268,9 @@ function addGenerator(link, s) {
     stop: addSeconds(start, 3600),
     series: null,
     mix: { ...scenario.defaultMix },
+    routing: 'random',
+    turnProbs: null,
+    destWeights: Object.fromEntries(scenario.destinations.map((d) => [d.id, d.weight])),
   };
   scenario.generators.push(g);
   sendGenerators();
@@ -251,7 +279,7 @@ function addGenerator(link, s) {
 
 function selectGenerator(id) {
   selectedGen = id;
-  if (id) selectDevice(null);
+  if (id) { selectDevice(null); selectDestination(null); }
   syncGeneratorsToMap();
   renderGeneratorEditor();
   if (id) activateTab('inspector');
@@ -296,12 +324,156 @@ function renderGeneratorEditor() {
   $('gen-series-rows').value = (g.series?.rows ?? []).map((r) => `${r.start.slice(0, 10) === scenario.startTime.slice(0, 10) ? r.start.slice(11) : r.start},${r.count}`).join('\n');
   $('gen-series-errors').textContent = '';
   genMix.show(g.mix);
+  renderRouting(g);
   const l = network?.links[g.link];
   const e = l ? network.edges[l.edge] : null;
   $('gen-where').textContent = e
     ? `On ${e.name ?? `an unnamed ${e.highway} road`}, ${Math.round(metersToFeet(g.s))} ft from the start of the segment, ${l.lanes} lane${l.lanes > 1 ? 's' : ''}, limit ${Math.round(mpsToMph(l.speed))} mph.`
     : '';
 }
+
+// Routing (spec 5, "Routing modes").
+function renderRouting(g) {
+  const mode = g.routing ?? 'random';
+  $('gen-routing').value = mode;
+  $('gen-random').hidden = mode !== 'random';
+  $('gen-dest').hidden = mode !== 'destinations';
+  const tp = g.turnProbs;
+  $('gen-tp-on').checked = !!tp;
+  $('gen-tp').hidden = !tp;
+  const shown = tp ?? defaults.routing.turnProbabilities.default;
+  for (const t of ['left', 'through', 'right']) $(`gen-tp-${t}`).value = String(shown[t]);
+  $('gen-dest-none').hidden = scenario.destinations.length > 0;
+  const table = $('gen-dest-table');
+  table.replaceChildren(...scenario.destinations.map((d) => {
+    const tr = document.createElement('tr');
+    const name = document.createElement('td');
+    name.textContent = d.name;
+    const cell = document.createElement('td');
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.min = '0';
+    inp.step = '0.1';
+    inp.className = 'w-num';
+    inp.value = String(g.destWeights?.[d.id] ?? 0);
+    inp.setAttribute('aria-label', `Weight for ${d.name}`);
+    inp.onchange = () => editGen((x) => { x.destWeights = { ...x.destWeights, [d.id]: Number(inp.value) }; });
+    cell.append(inp);
+    tr.append(name, cell);
+    return tr;
+  }));
+}
+$('gen-routing').onchange = (e) => { editGen((g) => { g.routing = e.target.value; }); renderGeneratorEditor(); };
+$('gen-tp-on').onchange = (e) => {
+  editGen((g) => { g.turnProbs = e.target.checked ? { ...defaults.routing.turnProbabilities.default } : null; });
+  renderGeneratorEditor();
+};
+for (const t of ['left', 'through', 'right']) {
+  $(`gen-tp-${t}`).onchange = (e) => editGen((g) => { if (g.turnProbs) g.turnProbs = { ...g.turnProbs, [t]: Number(e.target.value) }; });
+}
+$('gen-dest-reset').onclick = () => {
+  editGen((g) => { g.destWeights = Object.fromEntries(scenario.destinations.map((d) => [d.id, d.weight])); });
+  renderGeneratorEditor();
+};
+
+// ---- Destinations ----------------------------------------------------------------
+let destCounter = 0;
+/** @param {{kind:'boundary', node:number} | {kind:'point', link:number, s:number}} where */
+function addDestination(where) {
+  destCounter++;
+  const d = { id: `dest-${Date.now().toString(36)}-${destCounter}`, name: `Destination ${destCounter}`, weight: 1, ...where };
+  scenario.destinations.push(d);
+  // Every generator gets the default weight for it.
+  for (const g of scenario.generators) g.destWeights = { ...g.destWeights, [d.id]: d.weight };
+  sendGenerators();
+  selectDestination(d.id);
+}
+
+const dest = () => scenario.destinations.find((d) => d.id === selectedDest);
+
+function selectDestination(id) {
+  selectedDest = id;
+  if (id) {
+    selectedGen = null;
+    selectedDev = null;
+    devEditor.show(null);
+    syncDevices();
+    syncGeneratorsToMap();
+    renderGeneratorEditor();
+    activateTab('inspector');
+  }
+  syncDestinations();
+  renderDestinationEditor();
+}
+
+/** Where a destination is, in words, and its map point. */
+function destPlace(d) {
+  if (!network) return { text: '', x: 0, y: 0 };
+  if (d.kind === 'boundary') {
+    const n = network.nodes[d.node];
+    const into = network.links.find((l) => l.to === d.node);
+    const e = into ? network.edges[into.edge] : null;
+    return { text: `Leaving the region${e?.name ? ` on ${e.name}` : ''} (boundary exit).`, x: n.x, y: n.y };
+  }
+  const l = network.links[d.link];
+  const e = network.edges[l.edge];
+  const p = mapView.pointOnLink(d.link, d.s);
+  return { text: `On ${e.name ?? `an unnamed ${e.highway} road`}, either direction; vehicles leave on reaching it.`, x: p.x, y: p.y };
+}
+
+function syncDestinations() {
+  mapView.destinations = scenario.destinations.map((d) => ({ id: d.id, name: d.name, ...destPlace(d) }));
+  mapView.selectedDestination = selectedDest;
+  mapView.invalidate();
+  $('dest-list').replaceChildren(...scenario.destinations.map((d) => {
+    const li = document.createElement('li');
+    li.classList.toggle('selected', d.id === selectedDest);
+    li.innerHTML = '<div></div><div class="sub"></div>';
+    li.children[0].textContent = d.name;
+    li.children[1].textContent = `${d.kind === 'boundary' ? 'boundary exit' : 'road point'} · default weight ${d.weight}`;
+    li.onclick = () => selectDestination(d.id);
+    return li;
+  }));
+  $('dest-hint').hidden = scenario.destinations.length > 0;
+}
+
+let lastArrivals = /** @type {Record<string, number>} */ ({});
+function renderDestinationEditor() {
+  const d = dest();
+  $('dest-editor').hidden = !d;
+  if (!d) return;
+  $('dest-name').value = d.name;
+  $('dest-weight').value = String(d.weight);
+  $('dest-where').textContent = destPlace(d).text;
+  $('dest-arrived').textContent = `Arrived so far: ${lastArrivals[d.id] ?? 0}`;
+}
+$('dest-name').onchange = (e) => {
+  const d = dest();
+  if (!d) return;
+  d.name = e.target.value.trim() || d.name;
+  syncDestinations();
+  renderGeneratorEditor();
+};
+$('dest-weight').onchange = (e) => {
+  const d = dest();
+  const w = Number(e.target.value);
+  if (!d || !(w >= 0)) return;
+  d.weight = w;
+  syncDestinations();
+};
+$('dest-delete').onclick = () => {
+  const d = dest();
+  if (!d || !confirm(`Delete destination "${d.name}"?`)) return;
+  scenario.destinations = scenario.destinations.filter((x) => x !== d);
+  for (const g of scenario.generators) {
+    const rest = { ...g.destWeights };
+    delete rest[d.id];
+    g.destWeights = rest;
+  }
+  sendGenerators();
+  selectDestination(null);
+  renderGeneratorEditor();
+};
 
 const genMix = new MixEditor($('gen-mix'), {
   types: defaults.vehicleTypes,
@@ -378,7 +550,7 @@ function sendDevices(structural) {
 
 function selectDevice(id) {
   selectedDev = id;
-  if (id !== null) { selectedGen = null; syncGeneratorsToMap(); renderGeneratorEditor(); activateTab('inspector'); }
+  if (id !== null) { selectedGen = null; syncGeneratorsToMap(); renderGeneratorEditor(); selectDestination(null); activateTab('inspector'); }
   const dev = scenario.devices.find((d) => d.id === id) ?? null;
   devEditor.show(dev);
   if (dev) devEditor.live(mapView.signalStates.get(dev.id) ?? null);
@@ -440,6 +612,7 @@ function renderStats(s) {
     row('Waiting to be inserted', s.waiting),
     row('Average speed', `${mpsToMph(s.avgSpeed).toFixed(1)} mph`),
     row('Average trip time', s.completed ? mm(s.avgTripTime) : '—'),
+    row('Arrived at a destination', s.arrived),
     row('Gridlocks resolved', s.gridlocks),
     row('Lane changes', s.laneChanges),
     row('Turns changed (lane not reached)', s.rerouted),
@@ -448,6 +621,11 @@ function renderStats(s) {
     : '<tr><th>Name</th><th title="Scheduled">Sched</th><th title="Inserted">Ins</th><th title="Waiting to be inserted">Wait</th><th title="Inserted later than scheduled">Late</th><th title="Average insertion delay">Delay</th></tr>' +
       s.generators.map((g) => `<tr><td>${esc(g.name)}</td><td>${g.scheduled}</td><td>${g.inserted}</td><td>${g.waiting}</td><td>${g.delayed}</td><td>${g.avgDelay.toFixed(1)} s</td></tr>` +
         `<tr><td colspan="6" class="muted">${TYPE_KEYS.map((t, i) => `<span class="vt vt${i}" title="${esc(defaults.vehicleTypes[t].label)}">■</span> ${g.byType[t] ?? 0}`).join(' &nbsp;')}</td></tr>`).join('');
+  lastArrivals = s.arrivals ?? {};
+  $('stats-dests').innerHTML = scenario.destinations.length === 0 ? '<tr><td class="muted">No destinations.</td></tr>'
+    : '<tr><th>Destination</th><th>Arrived</th></tr>'
+      + scenario.destinations.map((d) => `<tr><td>${esc(d.name)}</td><td>${lastArrivals[d.id] ?? 0}</td></tr>`).join('');
+  if (selectedDest) $('dest-arrived').textContent = `Arrived so far: ${lastArrivals[selectedDest] ?? 0}`;
   // Gridlock warnings stay on the map for two simulated minutes.
   mapView.gridlocks = s.recentGridlocks.filter((g) => simTime - g.time < 120);
 }
@@ -495,7 +673,7 @@ function renderSummary(net) {
 
 // ---- Controls ------------------------------------------------------------------
 function canRun() {
-  const errs = validateGenerators(scenario.generators, network, scenario.startTime);
+  const errs = validateGenerators(scenario.generators, network, scenario.startTime, scenario.destinations);
   if (network) {
     for (const d of scenario.devices) {
       for (const m of validateDevice(network, defaults, d)) errs.push(`${deviceTitle(network, d)}: ${m}`);
@@ -551,4 +729,4 @@ $('about').textContent =
 showScreen('region');
 document.body.dataset.ready = '1';
 // Exposed for automated demos and screenshots only.
-window.__trafficsim = { addGenerator, selectDevice, scenario, setSpeed, mapView, get network() { return network; } };
+window.__trafficsim = { addGenerator, addDestination, sendGenerators, selectDestination, selectGenerator, selectDevice, scenario, setSpeed, mapView, get network() { return network; } };

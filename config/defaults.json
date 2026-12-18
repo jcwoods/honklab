@@ -227,7 +227,9 @@
         "left": 0.2,
         "through": 0.6,
         "right": 0.2
-      }
+      },
+      "$comment": "byClass: probabilities per class of the road the vehicle is on, e.g. \"primary\": { \"left\": 0.15, \"through\": 0.7, \"right\": 0.15 }; classes not listed use default.",
+      "byClass": {}
     }
   },
   "generator": {

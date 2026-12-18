@@ -30,6 +30,7 @@ import { movementColor, moveKey, signalState } from './devices/signal.js';
 import { deviceExits, initDevices } from './devices/devices.js';
 import { classRank } from './network/osm-tags.js';
 import { laneMaps, laneSpans, laneTurns, laneUse } from './network/lanes.js';
+import { shortestRoute, successors } from './routing.js';
 
 /**
  * @typedef {object} GeneratorDef
@@ -39,6 +40,10 @@ import { laneMaps, laneSpans, laneTurns, laneUse } from './network/lanes.js';
  * @property {number} s      Position along the link (m from its start): where inserted fronts appear.
  * @property {boolean} enabled
  * @property {import('./generators/schedule.js').GeneratorTiming} timing  Times in seconds since start.
+ * @property {GeneratorRouting} [routing]  Default: random turns with the road-class probabilities.
+ *
+ * @typedef {{ mode: 'random', turnProbs?: {left:number, through:number, right:number} | null }
+ *   | { mode: 'destinations', dests: { id: string, weight: number, targets: import('./routing.js').Target[] }[] }} GeneratorRouting
  *
  * @typedef {object} EngineOptions
  * @property {string} startTime  Scenario start, local "YYYY-MM-DDTHH:MM:SS".
@@ -173,6 +178,8 @@ export class Engine {
     this.inLinks = net.nodes.map(() => /** @type {number[]} */ ([]));
     for (const l of net.links) this.inLinks[l.to].push(l.id);
     this.mvConflicts = movementConflicts(net);
+    /** Successor links per link (routing). */
+    this.succ = successors(net);
     this.nLanes = net.links.map((l) => Math.min(8, Math.max(1, l.lanes)));
     const lt = laneTurns(net);
     /** Turns each lane may make, [link][lane]. */
@@ -292,12 +299,32 @@ export class Engine {
     }
   }
 
+  /**
+   * Shortest routes from a destination-mode generator's point to each of its
+   * destinations (free-flow travel time; computed once, as every vehicle
+   * from the point gets the same one). Unreachable ones are left out.
+   * @param {GeneratorDef} def
+   */
+  #destRoutes(def) {
+    const r = def.routing;
+    if (!r || r.mode !== 'destinations') return null;
+    const out = [];
+    for (const d of r.dests) {
+      if (!(d.weight > 0)) continue;
+      const best = shortestRoute(this.net, def.link, def.s, d.targets, this.succ);
+      if (best) out.push({ id: d.id, weight: d.weight, route: best.route, target: best.target });
+    }
+    return out;
+  }
+
   /** Return to the scenario start with the original seed. */
   reset() {
     /** Integer step counter; time is derived from it to avoid float drift. */
     this.stepCount = 0;
     this.rng = createRng(this.options.seed);
-    this.stats = { spawned: 0, completed: 0, timedOut: 0, noExit: 0, tripTimeSum: 0, laneChanges: 0, rerouted: 0 };
+    this.stats = { spawned: 0, completed: 0, timedOut: 0, noExit: 0, tripTimeSum: 0, laneChanges: 0, rerouted: 0, arrived: 0 };
+    /** Arrivals per destination id. @type {Record<string, number>} */
+    this.arrivals = {};
     /** @type {any[]} active vehicles, ordered by id */
     this.vehicles = [];
     this.nextId = 1;
@@ -328,6 +355,8 @@ export class Engine {
       def,
       plan: buildSchedule(def.timing, subSeed(this.options.seed, `gen:${def.id}`)),
       laneRng: createRng(subSeed(this.options.seed, `lane:${def.id}`)),
+      destRng: createRng(subSeed(this.options.seed, `dest:${def.id}`)),
+      routes: this.#destRoutes(def),
       next: 0,
       /** @type {{time:number, type:string}[]} */
       queue: [],
@@ -653,21 +682,28 @@ export class Engine {
       if (n < 2) { v.wantLane = -1; continue; }
       const L = links[v.link];
       const line = L.length - (this.isJunction[L.to] ? L.stopBack : 0);
-      if (v.s < v.len || v.s - v.len < L.startClear || v.s > line + 1e-6 || v.boxes.some((b) => b.tent && b.at === L.to)) continue;
+      if (v.s > line + 1e-6 || v.boxes.some((b) => b.tent && b.at === L.to)) continue;
       const want = this.#targetLanes(v);
       if (!((want >> v.lane) & 1)) {
         let to = -1;
         for (let i = 0; i < n; i++) if ((want >> i) & 1 && (to < 0 || Math.abs(i - v.lane) < Math.abs(to - v.lane))) to = i;
         const lane = v.lane + Math.sign(to - v.lane);
         if (v.wantLane !== lane) { v.wantLane = lane; v.wantSince = t0; }
-        if (t0 - v.lcAt >= lc.cooldownSeconds && this.#safeChange(v, lane)) this.#changeLane(v, lane, t0);
-        else {
+        // Stuck waiting for a gap: accept one that makes the new follower brake hard.
+        const urgent = v.v < 0.5 && v.wantSince >= 0 && t0 - v.wantSince > lc.giveUpSeconds;
+        // Normally once the whole body is on this link; stuck, even with the
+        // tail still on the link behind (very short links).
+        const may = (v.s >= v.len || urgent) && t0 - v.lcAt >= lc.cooldownSeconds;
+        if (may && this.#safeChange(v, lane, urgent)) this.#changeLane(v, lane, t0);
+        else if (!(may && urgent && this.#trySwap(v, lane, t0))) {
           if (!this.merging.has(v.link)) this.merging.set(v.link, []);
           this.merging.get(v.link).push(v);
         }
         continue;
       }
       v.wantLane = -1;
+      // Discretionary changes only on the open road: clear of the junction behind.
+      if (v.s < v.len || v.s - v.len < L.startClear) continue;
       if (t0 - v.lcAt < lc.cooldownSeconds || v.zoneNode === L.to) continue;
       if (v.lane === n - 1 && this.#keepRight(v, want, t0)) continue;
       const every = Math.max(1, Math.round(lc.discretionaryIntervalSeconds / this.options.timestep));
@@ -687,7 +723,7 @@ export class Engine {
    * follower must not have to brake harder than the safe deceleration.
    * @returns {null | {aNew:number, lead:any, fol:any, aF:number, aF2:number}}
    */
-  #safeChange(v, lane) {
+  #safeChange(v, lane, urgent = false) {
     if (lane < 0 || lane >= this.nLanes[v.link]) return null;
     const lc = this.cfg.laneChange;
     const lead = this.#leaderAt(v.link, lane, v.s, v.route, v);
@@ -698,7 +734,7 @@ export class Engine {
     if (fol.veh) {
       if (fol.gap < lc.minGapM) return null;
       aF2 = this.#accel(fol.veh, fol.gap, v.v);
-      if (aF2 < -lc.mobilSafeDecelMps2) return null;
+      if (aF2 < -(urgent ? this.cfg.idm.maxBrakingMps2 : lc.mobilSafeDecelMps2)) return null;
       aF = this.#accel(fol.veh, fol.gap + v.len + lead.gap, lead.speed);
     }
     return { aNew: this.#accel(v, lead.gap, lead.speed), lead, fol, aF, aF2 };
@@ -748,6 +784,38 @@ export class Engine {
     if (!c || c.aNew < -v.p.b) return false;
     this.#changeLane(v, lane, t0);
     return true;
+  }
+
+  /**
+   * Two stopped vehicles side by side, each needing the other's lane, block
+   * each other for ever. They trade places (one pulls ahead, the other in
+   * behind, in reality) when both still have room to their new neighbors.
+   */
+  #trySwap(v, lane, t0) {
+    const minGap = this.cfg.laneChange.minGapM;
+    const w = this.onLink[v.link][lane].find((o) => o.wantLane === v.lane && o.v < 0.5
+      && o.s > v.s - v.len && o.s - o.len < v.s && t0 - o.lcAt >= this.cfg.laneChange.cooldownSeconds);
+    if (!w) return false;
+    const a = v.lane;
+    const pull = (x) => { const arr = this.onLink[x.link][x.lane]; arr.splice(arr.indexOf(x), 1); arr.forEach((y, i) => { y.idx = i; }); };
+    const put = (x, ln) => { x.lane = ln; this.#insertSorted(x); this.onLink[x.link][ln].forEach((y, i) => { y.idx = i; }); };
+    pull(v); pull(w);
+    put(v, lane); put(w, a);
+    const fits = (x) => this.#leaderAt(x.link, x.lane, x.s, x.route, x).gap >= minGap
+      && this.#followerAt(x.link, x.lane, x.s - x.len, x).gap >= minGap;
+    if (fits(v) && fits(w)) {
+      for (const [x, from] of [[v, a], [w, lane]]) {
+        x.latOff += from - x.lane;
+        x.lcAt = t0;
+        x.wantLane = -1;
+        x.lanes++;
+        this.stats.laneChanges++;
+      }
+      return true;
+    }
+    pull(v); pull(w);
+    put(v, a); put(w, lane);
+    return false;
   }
 
   #changeLane(v, lane, t0) {
@@ -1340,8 +1408,11 @@ export class Engine {
         const exitedAtBoundary = this.isBoundary[links[v.link].to];
         this.#remove(v, touched);
         if (exitedAtBoundary) {
-          this.stats.completed++;
-          this.stats.tripTimeSum += t1 - v.spawn;
+          if (v.dest) this.#arrive(v, t1);
+          else {
+            this.stats.completed++;
+            this.stats.tripTimeSum += t1 - v.spawn;
+          }
         } else {
           this.stats.timedOut++;
           this.stats.noExit++;
@@ -1383,6 +1454,13 @@ export class Engine {
       const Ln = links[v.link];
       if (v.s >= Ln.length - Ln.stopBack && this.isJunction[Ln.to] && v.route.length > 0) this.#commit(v, Ln, t1);
     }
+    // Reached a destination on the road: it leaves the simulation.
+    const dst = v.dest;
+    if (dst && v.route.length === 0 && v.link === dst.link && v.s >= dst.s - 1e-9) {
+      this.#remove(v, touched);
+      this.#arrive(v, t1);
+      return;
+    }
     // Release claims the vehicle has fully cleared: its rear has travelled
     // past the exit link's clearance, however many links it has moved on.
     if (v.boxes.length > 0) {
@@ -1395,6 +1473,14 @@ export class Engine {
       }
       v.boxes = keep;
     }
+  }
+
+  #arrive(v, t1) {
+    this.stats.completed++;
+    this.stats.arrived++;
+    this.stats.tripTimeSum += t1 - v.spawn;
+    if (v.destId !== null) this.arrivals[v.destId] = (this.arrivals[v.destId] ?? 0) + 1;
+    if (this.events) this.events.push({ t: t1, type: 'arrive', veh: v.id, dest: v.destId, link: v.link, s: v.s });
   }
 
   #remove(v, touched) {
@@ -1423,7 +1509,7 @@ export class Engine {
     let last = v.route.length > 0 ? v.route[v.route.length - 1] : v.link;
     const look = this.cfg.simulation.routeLookaheadM;
     while (dist < look && !this.isBoundary[links[last].to]) {
-      const next = this.#chooseNext(last, -1);
+      const next = this.#chooseNext(last, -1, v.turnProbs);
       if (next < 0) break;
       v.route.push(next);
       dist += links[next].length;
@@ -1460,7 +1546,7 @@ export class Engine {
    * current lane serves instead (random-turn routing only).
    */
   #reroute(v) {
-    const next = this.#chooseNext(v.link, v.lane);
+    const next = this.#chooseNext(v.link, v.lane, v.turnProbs);
     if (next < 0 || next === v.route[0]) return;
     v.route = [next];
     this.#extendRoute(v);
@@ -1470,10 +1556,11 @@ export class Engine {
   }
 
   /**
-   * Random turn by left/through/right probabilities; U-turns only if nothing
-   * else. With lane >= 0, only turns that lane serves.
+   * Random turn by left/through/right probabilities: the generator's own, or
+   * those for the class of road the vehicle is on. U-turns only where there
+   * is nothing else (a dead end). With lane >= 0, only turns that lane serves.
    */
-  #chooseNext(link, lane) {
+  #chooseNext(link, lane, own) {
     let all = this.movesFrom[link];
     if (lane >= 0) all = all.filter((m) => this.laneMap[m.id][lane] >= 0);
     if (all.length === 0) return -1;
@@ -1483,7 +1570,8 @@ export class Engine {
     const noU = cand.filter((m) => m.turn !== 'uturn');
     if (noU.length > 0) cand = noU;
     if (cand.length === 1) return cand[0].to;
-    const probs = this.cfg.routing.turnProbabilities.default;
+    const tp = this.cfg.routing.turnProbabilities;
+    const probs = own ?? tp.byClass?.[this.net.edges[this.net.links[link].edge].highway] ?? tp.default;
     const per = {};
     for (const m of cand) per[m.turn] = (per[m.turn] ?? 0) + 1;
     const w = cand.map((m) => (probs[m.turn] ?? 0) / per[m.turn]);
@@ -1524,7 +1612,23 @@ export class Engine {
     v.v = Math.min(v.v, L.speed * v.f);
     this.#insertSorted(v);
     this.onLink[L.id][v.lane].forEach((x, i) => { x.idx = i; });
-    this.#extendRoute(v);
+    const routing = g.def.routing;
+    if (g.routes) {
+      // Fixed destination, picked by weight; no rerouting later.
+      const total = g.routes.reduce((x, d) => x + d.weight, 0);
+      let r = g.destRng.next() * total;
+      let d = g.routes[g.routes.length - 1];
+      for (const x of g.routes) { r -= x.weight; if (r < 0) { d = x; break; } }
+      if (d) {
+        v.route = [...d.route];
+        v.dest = d.target;
+        v.destId = d.id;
+      }
+      v.fixed = true;
+    } else {
+      v.turnProbs = routing && routing.mode === 'random' ? routing.turnProbs ?? null : null;
+      this.#extendRoute(v);
+    }
     this.vehicles.push(v);
     this.stats.spawned++;
     return true;
@@ -1587,9 +1691,9 @@ export class Engine {
   }
 
   /**
-   * Add one vehicle with a fixed route (scenario tests; destinations in
-   * milestone 6). It leaves the network at the end of its route.
-   * @param {{type?:string, link:number, lane?:number, s:number, speed?:number, route:number[], f?:number}} o
+   * Add one vehicle with a fixed route (scenario tests). It leaves the
+   * network at the end of its route, or on reaching `dest`.
+   * @param {{type?:string, link:number, lane?:number, s:number, speed?:number, route:number[], f?:number, dest?:{link:number, s:number}}} o
    * @returns {number} Vehicle id.
    */
   addVehicle(o) {
@@ -1599,6 +1703,7 @@ export class Engine {
     v.lane = Math.min(o.lane ?? 0, this.nLanes[o.link] - 1);
     v.route = [...o.route];
     v.fixed = true;
+    v.dest = o.dest ?? null;
     this.#insertSorted(v);
     this.onLink[o.link][v.lane].forEach((x, i) => { x.idx = i; });
     this.vehicles.push(v);
@@ -1617,6 +1722,7 @@ export class Engine {
       p: { a: vt.maxAccel, b: vt.comfortDecel, T: vt.timeHeadway, s0: cfg.idm.minGapM, delta: cfg.idm.accelExponent, bMax: cfg.idm.maxBrakingMps2 },
       f, link, lane: 0, prev: -1, prevLane: 0, trail: /** @type {{link:number, lane:number}[]} */ ([]), s, v: speed, a: 0, idx: 0,
       latOff: 0, lcAt: -Infinity, wantLane: -1, wantSince: -1, lanes: 0, blockLane: 0,
+      dest: /** @type {null | {link:number, s:number}} */ (null), destId: /** @type {string|null} */ (null), turnProbs: null,
       route: /** @type {number[]} */ ([]), boxes: /** @type {any[]} */ ([]), fixed: false,
       spawn: t, gen, waitSince: -1, blockedSince: -1, dist: 0, dead: false,
       go: null, plan: null, v0: 0, leader: null, blockLink: -1, waitFor: null,
@@ -1650,6 +1756,8 @@ export class Engine {
       ...this.snapshot(),
       noExit: this.stats.noExit,
       laneChanges: this.stats.laneChanges,
+      arrived: this.stats.arrived,
+      arrivals: { ...this.arrivals },
       rerouted: this.stats.rerouted,
       gridlocks: this.gridlocks.length,
       recentGridlocks: this.gridlocks.slice(-5),

@@ -83,7 +83,7 @@
       <button class="tool" data-tool="yield" title="Add yield sign: click an intersection">▽<span>Yield</span></button>
       <button class="tool" data-tool="flashing" title="Add flashing signal: click an intersection">✺<span>Flashing</span></button>
       <button class="tool" data-tool="generator" title="Add generator: click a road, on the side of the direction of travel">⊕<span>Generator</span></button>
-      <button class="tool" data-tool="destination" disabled title="Add destination (milestone 6)">⚑<span>Destination</span></button>
+      <button class="tool" data-tool="destination" title="Add destination: click a road point, or near a region edge for a boundary exit">⚑<span>Destination</span></button>
     </nav>
 
     <main id="mapview">
@@ -104,6 +104,17 @@
       <div id="run-errors" class="run-errors" hidden></div>
       <section id="tab-inspector" class="tabpane">
         <div id="dev-editor" class="dev-editor" hidden></div>
+        <div id="dest-editor" hidden>
+          <h2>Destination</h2>
+          <div class="form">
+            <label>Name <input id="dest-name" type="text"></label>
+            <label>Default weight <input id="dest-weight" type="number" min="0" step="0.1"></label>
+            <p class="muted" id="dest-where"></p>
+            <p class="muted" id="dest-arrived"></p>
+            <div class="rp-row"><button id="dest-delete" type="button">Delete destination</button></div>
+            <p class="muted">New generators and newly placed destinations copy the default weight; each generator's own weights are under its routing settings.</p>
+          </div>
+        </div>
         <div id="gen-editor" hidden>
           <h2>Generator</h2>
           <div class="form">
@@ -121,6 +132,22 @@
               <label>Rows: start,count <textarea id="gen-series-rows" rows="5" placeholder="07:00,420&#10;08:00,610"></textarea></label>
               <button id="gen-series-import" type="button">Import CSV…</button>
               <div id="gen-series-errors" class="sum-warn"></div>
+            </div>
+            <h3>Routing</h3>
+            <label>Mode <select id="gen-routing"><option value="random">Random turns</option><option value="destinations">Fixed destinations</option></select></label>
+            <div id="gen-random">
+              <label class="row"><input id="gen-tp-on" type="checkbox"> Own turn probabilities (otherwise the road-class defaults)</label>
+              <div id="gen-tp" class="row3" hidden>
+                <label>Left <input id="gen-tp-left" type="number" min="0" step="0.05"></label>
+                <label>Through <input id="gen-tp-through" type="number" min="0" step="0.05"></label>
+                <label>Right <input id="gen-tp-right" type="number" min="0" step="0.05"></label>
+              </div>
+            </div>
+            <div id="gen-dest" hidden>
+              <p class="muted" id="gen-dest-none">Place destinations with the ⚑ tool.</p>
+              <table class="sum-table" id="gen-dest-table"></table>
+              <div class="rp-row"><button id="gen-dest-reset" type="button">Reset weights to destination defaults</button></div>
+              <p class="muted">Each vehicle picks a destination by weight and follows the fastest free-flow path. Weight 0 leaves a destination out.</p>
             </div>
             <h3>Vehicle mix</h3>
             <div id="gen-mix"></div>
@@ -148,6 +175,9 @@
         <h2>Generators</h2>
         <ul id="gen-list" class="rp-list"></ul>
         <p class="muted" id="gen-hint">Use the ⊕ tool and click a road to add one.</p>
+        <h2>Destinations</h2>
+        <ul id="dest-list" class="rp-list"></ul>
+        <p class="muted" id="dest-hint">For fixed-destination routing: use the ⚑ tool and click a road, or near a region edge for a boundary exit.</p>
         <h2>Devices</h2>
         <ul id="dev-list" class="rp-list dev-list"></ul>
         <p class="muted" id="dev-hint">Intersections without a device follow the uncontrolled rules. Use the device tools and click an intersection to add one.</p>
@@ -162,6 +192,8 @@
         <table class="sum-table" id="stats-network"></table>
         <h2>Generators</h2>
         <table class="sum-table stats-gens" id="stats-gens"></table>
+        <h2>Destinations</h2>
+        <table class="sum-table" id="stats-dests"></table>
         <p class="muted">Statistics reset when the simulation resets.</p>
       </section>
     </aside>

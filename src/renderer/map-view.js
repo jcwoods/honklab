@@ -35,6 +35,9 @@ export class MapView {
     /** @type {{ id: string, name: string, link: number, s: number, label: string, enabled: boolean }[]} */
     this.generators = [];
     this.selectedGenerator = /** @type {string | null} */ (null);
+    /** Destination markers: { id, name, x, y }. */
+    this.destinations = /** @type {{ id: string, name: string, x: number, y: number }[]} */ ([]);
+    this.selectedDestination = /** @type {string | null} */ (null);
     /** @type {{ x: number, y: number }[]} */
     this.gridlocks = [];
     /** Editable devices (scenario), drawn instead of the imported ones. */
@@ -194,6 +197,7 @@ export class MapView {
     this.#drawSelection();
     this.#drawDevices();
     this.#drawGenerators();
+    this.#drawDestinations();
     this.#drawVehicles();
     this.#drawGridlocks();
   }
@@ -276,6 +280,61 @@ export class MapView {
       ctx.fillStyle = '#e8ffe9';
       ctx.fillText(`${g.name} · ${g.label}`, sx + 14, sy - 10);
     }
+  }
+
+  #drawDestinations() {
+    const ctx = this.ctx;
+    for (const d of this.destinations) {
+      const [sx, sy] = this.toScreen(d.x, d.y);
+      const sel = d.id === this.selectedDestination;
+      ctx.strokeStyle = sel ? '#fff' : '#3a1d4d';
+      ctx.lineWidth = sel ? 3 : 1.5;
+      ctx.fillStyle = '#c77dff';
+      // A flag on a pole, the pole's foot on the point.
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx, sy - 22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 22);
+      ctx.lineTo(sx + 14, sy - 17);
+      ctx.lineTo(sx, sy - 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '12px system-ui';
+      ctx.textAlign = 'left';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.strokeText(d.name, sx + 16, sy - 14);
+      ctx.fillStyle = '#f3e5ff';
+      ctx.fillText(d.name, sx + 16, sy - 14);
+    }
+  }
+
+  /** Destination marker under a screen point, or null. */
+  hitDestination(sx, sy) {
+    for (const d of this.destinations) {
+      const [x, y] = this.toScreen(d.x, d.y);
+      if (sx >= x - 6 && sx <= x + 16 && sy >= y - 26 && sy <= y + 6) return d.id;
+    }
+    return null;
+  }
+
+  /** Boundary node within `radius` screen pixels, or null. */
+  hitBoundary(sx, sy, radius = 14) {
+    if (!this.net) return null;
+    let best = null;
+    for (const n of this.net.nodes) {
+      if (n.kind !== 'boundary') continue;
+      const [x, y] = this.toScreen(n.x, n.y);
+      const d = Math.hypot(x - sx, y - sy);
+      if (d < radius && (!best || d < best.d)) best = { id: n.id, d };
+    }
+    return best ? best.id : null;
   }
 
   #drawGridlocks() {

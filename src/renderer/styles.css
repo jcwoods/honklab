@@ -177,3 +177,7 @@ button.mini { padding: 0 6px; font-size: 11px; line-height: 18px; }
 .mix-total { margin: 6px 0; font-size: 12px; font-weight: 600; }
 .mix-total.bad { color: #e5484d; }
 #sc-mix-box summary { cursor: pointer; font-size: 12px; margin: 4px 0; }
+
+/* Routing (milestone 6) */
+.row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+#gen-dest-table input.w-num { width: 80px; }
