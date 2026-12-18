@@ -9,7 +9,7 @@ import { makeDevice, initDevices } from '../../src/sim/devices/devices.js';
 import { moveKey, signalState } from '../../src/sim/devices/signal.js';
 import {
   before, cfg, cross, crossTime, crossings, engineFor, illegalCrossings, inLink, merge, oneWayCross, outLink,
-  pathTo, roundabout, run, tee,
+  pathTo, roundabout, run, straight, tee,
 } from '../fixtures/canned.js';
 
 const MIX = cfg.defaultVehicleMixPercent;
@@ -67,8 +67,15 @@ describe('rule 1: drive on the right', () => {
     expect(buf[1]).toBeLessThan(0);
     expect(buf[8 + 1]).toBeGreaterThan(0);
   });
-  // The passing-lane law needs two or more lanes per direction: milestone 5.
-  it.todo('passing-lane law: a vehicle in the left lane being overtaken moves right (milestone 5, multi-lane)');
+  // More cases (turning left, nobody overtaking) in lanes.test.js.
+  it('passing-lane law: a vehicle in the left lane being overtaken moves right', () => {
+    const { net, link } = straight(2);
+    const e = engineFor(net, []);
+    const slow = e.addVehicle({ link: link.id, lane: 1, s: 60, speed: 14, route: [], f: 0.7 });
+    e.addVehicle({ link: link.id, lane: 1, s: 10, speed: 22, route: [], f: 1.2 });
+    run(e, 5);
+    expect(e.vehicle(slow).lane).toBe(0);
+  });
 });
 
 describe('4-way signal', () => {

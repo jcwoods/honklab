@@ -166,3 +166,14 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.mini { padding: 0 6px; font-size: 11px; line-height: 18px; }
 .dev-errors { margin: 8px 0; padding: 6px 8px 6px 22px; border-radius: 6px; background: #4a1f22; color: #ffd6d8; font-size: 12px; }
 .dev-list { max-height: 220px; overflow-y: auto; }
+
+/* Vehicle mix editor (milestone 5) */
+#gen-editor h3 { font-size: 12px; color: var(--muted); margin: 8px 0 4px; font-weight: 600; }
+.mix-rows { display: grid; gap: 4px; }
+.mix-row { display: grid; grid-template-columns: 110px 1fr 64px 12px; align-items: center; gap: 6px; }
+.mix-row label { font-size: 12px; }
+.mix-row input[type="range"] { width: 100%; margin: 0; }
+.mix-row input[type="number"] { width: 100%; }
+.mix-total { margin: 6px 0; font-size: 12px; font-weight: 600; }
+.mix-total.bad { color: #e5484d; }
+#sc-mix-box summary { cursor: pointer; font-size: 12px; margin: 4px 0; }

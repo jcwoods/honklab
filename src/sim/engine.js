@@ -3,9 +3,11 @@
 // steps to run; the outcome depends only on the scenario, the seed and the
 // number of steps, never on real time or the speed multiplier.
 //
-// Vehicles follow each other with IDM along links (single file until
-// milestone 5 adds lanes). At junctions two layers keep traffic legal and
-// collision-free:
+// Vehicles follow each other with IDM in lanes (lane 0 is the right-most).
+// They change lanes to reach the lane serving their next turn (mandatory,
+// from 150 m before it), to go faster (MOBIL), and to keep right when
+// overtaken in the left lane (Georgia passing-lane law). At junctions two
+// layers keep traffic legal and collision-free:
 //
 //   1. Right of way (spec 6) decides when a vehicle may ask to enter: signal
 //      colors, turn on red, stop and yield signs, all-way stop order,
@@ -27,6 +29,7 @@ import { movementConflicts, sideOf } from './devices/junction.js';
 import { movementColor, moveKey, signalState } from './devices/signal.js';
 import { deviceExits, initDevices } from './devices/devices.js';
 import { classRank } from './network/osm-tags.js';
+import { laneMaps, laneSpans, laneTurns, laneUse } from './network/lanes.js';
 
 /**
  * @typedef {object} GeneratorDef
@@ -64,6 +67,9 @@ const isLeft = (turn) => turn === 'left' || turn === 'uturn';
 const DECIDE_AT_LINE = new Set(['signal', 'stop', 'yield', 'enter', 'mini', 'mergeMinor']);
 /** For a route step that is not a known movement. */
 const NO_CONFLICTS = new Set();
+/** Key of a (link, lane) pair; links have far fewer lanes than this. */
+const LK = 16;
+const allLanes = (n) => (1 << n) - 1;
 
 export class Engine {
   /** @param {EngineOptions} opts */
@@ -167,6 +173,14 @@ export class Engine {
     this.inLinks = net.nodes.map(() => /** @type {number[]} */ ([]));
     for (const l of net.links) this.inLinks[l.to].push(l.id);
     this.mvConflicts = movementConflicts(net);
+    this.nLanes = net.links.map((l) => Math.min(8, Math.max(1, l.lanes)));
+    const lt = laneTurns(net);
+    /** Turns each lane may make, [link][lane]. */
+    this.laneUse = laneUse(net, lt);
+    /** Lane of the next link each lane leads to (-1: must change first), by movement id. */
+    this.laneMap = laneMaps(net, this.laneUse, lt);
+    /** Lanes of the next link each lane may enter (a range), by movement id. */
+    this.laneSpan = laneSpans(net, this.laneMap, lt);
     // Geometry for drawing: travel-order points, cumulative distances, and
     // the lateral offset to the right-most lane center.
     this.geom = net.links.map((l) => {
@@ -283,7 +297,7 @@ export class Engine {
     /** Integer step counter; time is derived from it to avoid float drift. */
     this.stepCount = 0;
     this.rng = createRng(this.options.seed);
-    this.stats = { spawned: 0, completed: 0, timedOut: 0, noExit: 0, tripTimeSum: 0 };
+    this.stats = { spawned: 0, completed: 0, timedOut: 0, noExit: 0, tripTimeSum: 0, laneChanges: 0, rerouted: 0 };
     /** @type {any[]} active vehicles, ordered by id */
     this.vehicles = [];
     this.nextId = 1;
@@ -304,8 +318,8 @@ export class Engine {
       s.lastCycle = null;
     }
     this.driverRng = createRng(subSeed(this.options.seed, 'drivers'));
-    /** Vehicles per link, front (largest s) first. */
-    this.onLink = this.net.links.map(() => /** @type {any[]} */ ([]));
+    /** Vehicles per link and lane, front (largest s) first. */
+    this.onLink = this.net.links.map((l) => Array.from({ length: this.nLanes[l.id] }, () => /** @type {any[]} */ ([])));
     /** Claims (box records) held at each node. */
     this.claims = this.net.nodes.map(() => /** @type {any[]} */ ([]));
     /** Time the last vehicle on each link crossed its stop line. */
@@ -313,6 +327,7 @@ export class Engine {
     this.gens = this.options.generators.filter((g) => g.enabled).map((def) => ({
       def,
       plan: buildSchedule(def.timing, subSeed(this.options.seed, `gen:${def.id}`)),
+      laneRng: createRng(subSeed(this.options.seed, `lane:${def.id}`)),
       next: 0,
       /** @type {{time:number, type:string}[]} */
       queue: [],
@@ -338,6 +353,7 @@ export class Engine {
     // 1. Signal states and plans: decisions from the state at t0.
     this.#updateSignals(t0);
     this.#buildHangers();
+    this.#laneChanges(t0);
     this.apprCache = new Map();
     const requests = [];
     for (const v of this.vehicles) this.#plan(v, t0, requests);
@@ -370,7 +386,7 @@ export class Engine {
     for (const v of this.vehicles) this.#move(v, dt, t1, touched);
     if (touched.size > 0) {
       this.vehicles = this.vehicles.filter((v) => !v.dead);
-      for (const l of touched) this.onLink[l].forEach((v, i) => { v.idx = i; });
+      for (const arr of touched) arr.forEach((v, i) => { v.idx = i; });
     }
 
     // 4. Remove vehicles that wandered too long (random-turn routing).
@@ -380,10 +396,12 @@ export class Engine {
         if (t1 - v.spawn > limit) { this.#remove(v, touched); this.stats.timedOut++; }
       }
       this.vehicles = this.vehicles.filter((v) => !v.dead);
-      for (const l of touched) this.onLink[l].forEach((v, i) => { v.idx = i; });
+      for (const arr of touched) arr.forEach((v, i) => { v.idx = i; });
     }
 
-    // 5. Scheduled arrivals and insertion.
+    // 5. Scheduled arrivals and insertion. Tails as they are after the moves
+    //    (a new vehicle has no tail, so one rebuild serves every generator).
+    if (this.gens.length > 0) this.#buildHangers();
     for (const g of this.gens) {
       while (g.next < g.plan.length && g.plan[g.next].time < t1) g.queue.push(g.plan[g.next++]);
       if (g.queue.length > 0 && this.#tryInsert(g, g.queue[0].type, t1)) {
@@ -439,31 +457,47 @@ export class Engine {
   // ---------------------------------------------------------------------------
   // Car following
 
-  /**
-   * Leader: the nearest vehicle body ahead along the path. That is either a
-   * vehicle on the same link, or the tail of a vehicle that has moved on to
-   * another link but still hangs back onto this one (short links).
-   */
+  /** Leader of v in its own lane (see #leaderAt). */
   #leader(v) {
+    return this.#leaderAt(v.link, v.lane, v.s, v.route, v);
+  }
+
+  /**
+   * Leader of a front at s in a lane: the nearest vehicle body ahead along
+   * the path. That is either a vehicle in the same lane, or the tail of a
+   * vehicle that has moved on to another link but still hangs back onto this
+   * lane (short links). Beyond the link it follows the route, in the lane
+   * each lane leads to.
+   * @returns {{gap:number, speed:number, veh:any}}
+   */
+  #leaderAt(link, lane, s, route, self) {
     const links = this.net.links;
-    const arr = this.onLink[v.link];
     let best = { gap: Infinity, speed: 0, veh: null };
-    const consider = (gap, o) => { if (o !== v && gap < best.gap) best = { gap, speed: o.v, veh: o }; };
-    if (v.idx > 0) {
-      const ld = arr[v.idx - 1];
-      consider(ld.s - ld.len - v.s, ld);
+    const consider = (gap, o) => { if (o !== self && gap < best.gap) best = { gap, speed: o.v, veh: o }; };
+    const arr = this.onLink[link][lane];
+    if (self && self.link === link && self.lane === lane && arr[self.idx] === self) {
+      if (self.idx > 0) { const ld = arr[self.idx - 1]; consider(ld.s - ld.len - s, ld); }
+    } else {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const o = arr[i];
+        if (o !== self && o.s >= s) { consider(o.s - o.len - s, o); break; }
+      }
     }
-    for (const h of this.hang[v.link] ?? []) consider(h.rear - v.s, h.veh);
+    for (const h of this.hang[link * LK + lane] ?? []) consider(h.rear - s, h.veh);
     if (best.veh) return best;
-    let dist = links[v.link].length - v.s;
+    let dist = links[link].length - s;
     const look = this.cfg.simulation.routeLookaheadM;
-    for (const k of v.route) {
-      const a2 = this.onLink[k];
+    let from = link;
+    let ln = lane;
+    for (const k of route) {
+      ln = this.#nextLane(from, ln, k);
+      from = k;
+      const a2 = this.onLink[k][ln];
       if (a2.length > 0) {
         const ld = a2[a2.length - 1];
         consider(dist + ld.s - ld.len, ld);
       }
-      for (const h of this.hang[k] ?? []) consider(dist + h.rear, h.veh);
+      for (const h of this.hang[k * LK + ln] ?? []) consider(dist + h.rear, h.veh);
       if (best.veh) return best;
       dist += links[k].length;
       if (dist > look) break;
@@ -472,8 +506,28 @@ export class Engine {
   }
 
   /**
+   * Follower of a body whose rear is at `rear` in a lane: the nearest vehicle
+   * behind in the lane, or one about to enter it from a link before.
+   * @returns {{gap:number, veh:any}}
+   */
+  #followerAt(link, lane, rear, self) {
+    for (const o of this.onLink[link][lane]) if (o !== self && o.s < self.s) return { gap: rear - o.s, veh: o };
+    let best = { gap: Infinity, veh: null };
+    for (const f of this.feeders[link]) {
+      const Lf = this.net.links[f];
+      for (let ln = 0; ln < this.nLanes[f]; ln++) {
+        const fv = this.onLink[f][ln][0];
+        if (!fv || fv === self || fv.route[0] !== link || this.#nextLane(f, ln, link) !== lane) continue;
+        const gap = Lf.length - fv.s + rear;
+        if (gap < best.gap) best = { gap, veh: fv };
+      }
+    }
+    return best;
+  }
+
+  /**
    * Tails hanging back: for every vehicle whose rear is behind the start of
-   * its link, the earlier links its body still covers and where its rear is
+   * its link, the earlier lanes its body still covers and where its rear is
    * on each (negative when it reaches further back).
    */
   #buildHangers() {
@@ -484,20 +538,247 @@ export class Engine {
       let remaining = v.len - v.s;
       for (const p of v.trail) {
         if (remaining <= 0) break;
-        const lp = links[p].length;
-        (hang[p] ??= []).push({ veh: v, rear: lp - remaining });
+        const lp = links[p.link].length;
+        (hang[p.link * LK + p.lane] ??= []).push({ veh: v, rear: lp - remaining });
         remaining -= lp;
       }
     }
     this.hang = hang;
   }
 
-  /** Rear position of the rearmost body (vehicle or hanging tail) on a link, or null. */
-  #tailOn(link) {
-    const arr = this.onLink[link];
+  /** Rear position of the rearmost body (vehicle or hanging tail) in a lane, or null. */
+  #tailOn(link, lane) {
+    const arr = this.onLink[link][lane];
     let rear = arr.length > 0 ? arr[arr.length - 1].s - arr[arr.length - 1].len : Infinity;
-    for (const h of this.hang[link] ?? []) rear = Math.min(rear, h.rear);
+    for (const h of this.hang[link * LK + lane] ?? []) rear = Math.min(rear, h.rear);
     return rear === Infinity ? null : rear;
+  }
+
+  /** Front vehicle of a lane, or else the vehicle whose tail hangs back onto it. */
+  #frontOf(link, lane) {
+    const arr = this.onLink[link][lane];
+    if (arr.length > 0) return arr[0];
+    const h = this.hang[link * LK + lane];
+    return h && h.length > 0 ? h[0].veh : null;
+  }
+
+  /** All vehicles on a link, any lane. */
+  #allOn(link) {
+    const lanes = this.onLink[link];
+    return lanes.length === 1 ? lanes[0] : lanes.flat();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lanes
+
+  /** Does this lane of `from` serve the movement onto `to`? */
+  #serves(from, lane, to) {
+    const mid = this.#mvId(from, to);
+    return mid < 0 || this.laneMap[mid][lane] >= 0;
+  }
+
+  /**
+   * Lane of `to` a vehicle in `lane` of `from` ends up in. From a lane that
+   * does not serve the movement (it will change lanes first), the lane the
+   * nearest serving lane leads to.
+   */
+  #nextLane(from, lane, to) {
+    const mid = this.#mvId(from, to);
+    const nTo = this.nLanes[to];
+    if (mid < 0) return Math.min(lane, nTo - 1);
+    const map = this.laneMap[mid];
+    if (map[lane] >= 0) return map[lane];
+    let best = -1;
+    for (let i = 0; i < map.length; i++) if (map[i] >= 0 && (best < 0 || Math.abs(i - lane) < Math.abs(best - lane))) best = i;
+    return best >= 0 ? map[best] : Math.min(lane, nTo - 1);
+  }
+
+  /**
+   * Lanes (bit mask) of the current link from which v can make the turns
+   * ahead that are within the mandatory lane-change distance: worked back
+   * from the last such turn, so a lane is kept only if it leads to a lane
+   * that serves the next turn too.
+   */
+  #targetLanes(v) {
+    const links = this.net.links;
+    const look = this.cfg.laneChange.mandatoryLookaheadM;
+    let dist = links[v.link].length - v.s;
+    const steps = [];
+    let link = v.link;
+    for (let k = 0; k < v.route.length && dist <= look; k++) {
+      steps.push(this.#mvId(link, v.route[k]), link);
+      link = v.route[k];
+      dist += links[link].length;
+    }
+    let acc = allLanes(this.nLanes[link]);
+    for (let j = steps.length - 2; j >= 0; j -= 2) {
+      const mid = steps[j];
+      const f = steps[j + 1];
+      if (mid < 0) { acc = allLanes(this.nLanes[f]); continue; }
+      const map = this.laneMap[mid];
+      let m = 0;
+      let any = 0;
+      for (let i = 0; i < map.length; i++) {
+        if (map[i] < 0) continue;
+        any |= 1 << i;
+        if ((acc >> map[i]) & 1) m |= 1 << i;
+      }
+      acc = m || any || allLanes(this.nLanes[f]);
+    }
+    return acc;
+  }
+
+  /**
+   * Lane changes, decided from the state at the start of the step and made
+   * at once (drawn as a smooth move). A vehicle changes only on the open
+   * road part of a link: clear of the junction behind it, before its stop
+   * line, with no claim on the junction ahead.
+   *   - Mandatory: toward the lanes serving the turns ahead (#targetLanes),
+   *     when it is safe for the new follower. A merging vehicle (lane drop,
+   *     rule 11) waits for an acceptable gap; slow traffic in the target
+   *     lane lets it in.
+   *   - Passing-lane law (rule 1): in the left-most of two or more lanes,
+   *     a vehicle being overtaken moves right, unless it needs the lane for
+   *     a turn ahead or the right lane is too slow.
+   *   - Discretionary (MOBIL): to a lane where it gains, counting the cost
+   *     to the followers (politeness), above a threshold.
+   */
+  #laneChanges(t0) {
+    const lc = this.cfg.laneChange;
+    const links = this.net.links;
+    /** Vehicles waiting to merge, per link. */
+    this.merging = new Map();
+    for (const v of this.vehicles) {
+      const n = this.nLanes[v.link];
+      if (n < 2) { v.wantLane = -1; continue; }
+      const L = links[v.link];
+      const line = L.length - (this.isJunction[L.to] ? L.stopBack : 0);
+      if (v.s < v.len || v.s - v.len < L.startClear || v.s > line + 1e-6 || v.boxes.some((b) => b.tent && b.at === L.to)) continue;
+      const want = this.#targetLanes(v);
+      if (!((want >> v.lane) & 1)) {
+        let to = -1;
+        for (let i = 0; i < n; i++) if ((want >> i) & 1 && (to < 0 || Math.abs(i - v.lane) < Math.abs(to - v.lane))) to = i;
+        const lane = v.lane + Math.sign(to - v.lane);
+        if (v.wantLane !== lane) { v.wantLane = lane; v.wantSince = t0; }
+        if (t0 - v.lcAt >= lc.cooldownSeconds && this.#safeChange(v, lane)) this.#changeLane(v, lane, t0);
+        else {
+          if (!this.merging.has(v.link)) this.merging.set(v.link, []);
+          this.merging.get(v.link).push(v);
+        }
+        continue;
+      }
+      v.wantLane = -1;
+      if (t0 - v.lcAt < lc.cooldownSeconds || v.zoneNode === L.to) continue;
+      if (v.lane === n - 1 && this.#keepRight(v, want, t0)) continue;
+      const every = Math.max(1, Math.round(lc.discretionaryIntervalSeconds / this.options.timestep));
+      if ((this.stepCount + v.id) % every !== 0) continue;
+      this.#discretionary(v, want, n, t0);
+    }
+  }
+
+  /** IDM acceleration of vehicle o with a leader gap and speed. */
+  #accel(o, gap, speed) {
+    const v0 = o.v0 > 0 ? o.v0 : this.net.links[o.link].speed * o.f;
+    return idmAccel(o.v, v0, gap, o.v - speed, o.p);
+  }
+
+  /**
+   * Can v move into `lane` now? Needs room ahead and behind, and the new
+   * follower must not have to brake harder than the safe deceleration.
+   * @returns {null | {aNew:number, lead:any, fol:any, aF:number, aF2:number}}
+   */
+  #safeChange(v, lane) {
+    if (lane < 0 || lane >= this.nLanes[v.link]) return null;
+    const lc = this.cfg.laneChange;
+    const lead = this.#leaderAt(v.link, lane, v.s, v.route, v);
+    if (lead.gap < lc.minGapM) return null;
+    const fol = this.#followerAt(v.link, lane, v.s - v.len, v);
+    let aF = 0;
+    let aF2 = 0;
+    if (fol.veh) {
+      if (fol.gap < lc.minGapM) return null;
+      aF2 = this.#accel(fol.veh, fol.gap, v.v);
+      if (aF2 < -lc.mobilSafeDecelMps2) return null;
+      aF = this.#accel(fol.veh, fol.gap + v.len + lead.gap, lead.speed);
+    }
+    return { aNew: this.#accel(v, lead.gap, lead.speed), lead, fol, aF, aF2 };
+  }
+
+  #discretionary(v, want, n, t0) {
+    const lc = this.cfg.laneChange;
+    const cur = this.#leader(v);
+    const aCur = this.#accel(v, cur.gap, cur.speed);
+    const old = this.#followerAt(v.link, v.lane, v.s - v.len, v);
+    let aO = 0;
+    let aO2 = 0;
+    if (old.veh) {
+      aO = this.#accel(old.veh, old.gap, v.v);
+      aO2 = this.#accel(old.veh, old.gap + v.len + cur.gap, cur.speed);
+    }
+    let best = null;
+    let bestGain = lc.mobilThresholdMps2;
+    for (const lane of [v.lane - 1, v.lane + 1]) {
+      if (lane < 0 || lane >= n || !((want >> lane) & 1)) continue;
+      const c = this.#safeChange(v, lane);
+      if (!c) continue;
+      // Never move into the left-most lane in front of a faster vehicle.
+      if (lane === n - 1 && this.#overtaking(v, c.fol)) continue;
+      const gain = c.aNew - aCur + lc.mobilPoliteness * (c.aF2 - c.aF + aO2 - aO);
+      if (gain > bestGain) { bestGain = gain; best = lane; }
+    }
+    if (best !== null) this.#changeLane(v, best, t0);
+  }
+
+  /** Is the follower `fol` ({gap, veh}) a faster vehicle closing in on v from behind? */
+  #overtaking(v, fol) {
+    const f = fol.veh;
+    return !!f && fol.gap < this.cfg.laneChange.passingLookbackM && (f.v0 > 0 ? f.v0 : f.v) > Math.max(v.v, v.v0) + 0.5;
+  }
+
+  /**
+   * Passing-lane law (rule 1): in the left-most lane, being overtaken, move
+   * right when it is safe and the right lane is not much slower (traffic
+   * does not require staying), unless a turn ahead needs this lane.
+   */
+  #keepRight(v, want, t0) {
+    const lane = v.lane - 1;
+    if (!((want >> lane) & 1)) return false;
+    if (!this.#overtaking(v, this.#followerAt(v.link, v.lane, v.s - v.len, v))) return false;
+    const c = this.#safeChange(v, lane);
+    if (!c || c.aNew < -v.p.b) return false;
+    this.#changeLane(v, lane, t0);
+    return true;
+  }
+
+  #changeLane(v, lane, t0) {
+    const arr = this.onLink[v.link][v.lane];
+    arr.splice(v.idx, 1);
+    arr.forEach((x, i) => { x.idx = i; });
+    v.latOff += v.lane - lane;
+    v.lane = lane;
+    v.lcAt = t0;
+    v.wantLane = -1;
+    v.lanes++;
+    this.stats.laneChanges++;
+    this.#insertSorted(v);
+    this.onLink[v.link][lane].forEach((x, i) => { x.idx = i; });
+  }
+
+  /**
+   * A vehicle waiting to merge into v's lane just ahead of it, which v (in
+   * slow traffic) lets in by treating it as its leader; or null.
+   */
+  #letIn(v) {
+    const list = this.merging?.get(v.link);
+    if (!list || v.v > this.cfg.laneChange.courtesySpeedMps) return null;
+    let best = null;
+    for (const w of list) {
+      if (w.wantLane !== v.lane || w.s <= v.s) continue;
+      const gap = w.s - w.len - v.s;
+      if (gap < 0 || gap > this.cfg.laneChange.courtesyGapM) continue;
+      if (!best || gap < best.gap) best = { gap, speed: 0, veh: w };
+    }
+    return best;
   }
 
   // ---------------------------------------------------------------------------
@@ -508,7 +789,9 @@ export class Engine {
     const L = links[v.link];
     const p = v.p;
     const ic = this.cfg.intersection;
-    const lead = this.#leader(v);
+    let lead = this.#leader(v);
+    const courtesy = this.#letIn(v);
+    if (courtesy && courtesy.gap < lead.gap) lead = courtesy;
     v.leader = lead.veh;
     v.blockLink = -1;
     v.waitFor = null;
@@ -529,7 +812,24 @@ export class Engine {
     const node = L.to;
     const pending = this.isJunction[node] && v.route.length > 0;
     const stopDist = L.length - L.stopBack - v.s;
+    // In a lane that does not serve the next turn: stop at its end (the stop
+    // line, or where the lane ends) until it can change lanes. A driver
+    // with no fixed destination who cannot get over takes a turn its lane
+    // does serve instead.
     const committed = pending && v.boxes.some((b) => b.node === node && b.out === v.route[0] && !b.passed && !b.tent);
+    if (v.route.length > 0 && !committed && !this.#serves(v.link, v.lane, v.route[0])) {
+      const endD = this.isJunction[node] ? stopDist : L.length - v.s - 0.05;
+      if (v.wantSince < 0) v.wantSince = t0;
+      const stuck = v.v < 0.1 && v.wantSince >= 0 && t0 - v.wantSince > this.cfg.laneChange.giveUpSeconds;
+      if (!v.fixed && (stuck || endD < (v.v * v.v) / (2 * p.b))) this.#reroute(v);
+      if (!this.#serves(v.link, v.lane, v.route[0])) {
+        v.go = this.#stopPlan(v, v.go, endD);
+        v.plan = this.#brakeAhead(v, v.go, null);
+        if (pending) this.#inZone(v, node, stopDist);
+        v.waitSince = -1;
+        return;
+      }
+    }
     if (!pending || committed) {
       v.plan = this.#brakeAhead(v, v.go, null);
       return;
@@ -859,12 +1159,12 @@ export class Engine {
     const line = L.length - L.stopBack;
     const H = this.cfg.intersection.approachScanM;
     const res = [];
-    for (const o of this.onLink[inL]) if (o.s <= line + 1e-6 && o.route.length > 0) res.push({ o, d: line - o.s, ri: 0 });
+    for (const o of this.#allOn(inL)) if (o.s <= line + 1e-6 && o.route.length > 0) res.push({ o, d: line - o.s, ri: 0 });
     const walk = (link, path, dist) => {
       for (const f of this.feeders[link]) {
         if (path.includes(f)) continue;
         const Lf = links[f];
-        for (const o of this.onLink[f]) {
+        for (const o of this.#allOn(f)) {
           const d = dist + Lf.length - o.s;
           if (d > H) continue;
           let ok = true;
@@ -906,6 +1206,7 @@ export class Engine {
     const links = this.net.links;
     const pairs = [{ node: links[v.link].to, out: v.route[0], mid: this.#mvId(v.link, v.route[0]) }];
     if (!this.cfg.simulation.dontBlockTheBox) return pairs;
+    let lane = this.#nextLane(v.link, v.lane, v.route[0]);
     const need = v.len + v.p.s0;
     // Walk the route until a link has room for the whole vehicle clear of
     // the junction behind it, claiming every junction on the way. A looping
@@ -913,12 +1214,13 @@ export class Engine {
     for (let i = 0; i < v.route.length; i++) {
       const ol = links[v.route[i]];
       const endLimit = this.isBoundary[ol.to] ? Infinity : this.isJunction[ol.to] ? ol.length - ol.stopBack : ol.length;
-      const tail = this.#tailOn(ol.id);
+      const tail = this.#tailOn(ol.id, lane);
       const limit = tail === null ? endLimit : Math.min(tail, endLimit);
       if (limit - ol.startClear >= need) return pairs;
       if (tail !== null) {
         if (forced) return pairs;
         v.blockLink = ol.id; // queue too close to the junction
+        v.blockLane = lane;
         return null;
       }
       if (i + 1 >= v.route.length) return pairs; // route ends (no exit beyond)
@@ -934,6 +1236,7 @@ export class Engine {
         if (blocker) { v.waitFor = blocker; return null; }
         pairs.push(next);
       }
+      lane = this.#nextLane(ol.id, lane, v.route[i + 1]);
     }
     return pairs;
   }
@@ -949,7 +1252,7 @@ export class Engine {
     let cur = v;
     for (let k = 0; k < 200; k++) {
       let next = null;
-      if (cur.blockLink >= 0) next = this.onLink[cur.blockLink][0] ?? null;
+      if (cur.blockLink >= 0) next = this.#frontOf(cur.blockLink, cur.blockLane);
       else if (cur.waitFor) next = cur.waitFor;
       else if (cur.v < 0.1) next = cur.leader;
       if (!next || next.dead) return null;
@@ -996,7 +1299,7 @@ export class Engine {
       const held = had || v.boxes.some((b) => b.node === node && b.out === v.route[0] && !b.passed);
       const S = this.#status(v, L.id, v.route, 0, 0, false, t - this.options.timestep);
       this.events.push({
-        t, type: 'cross', veh: v.id, node, link: L.id, out: v.route[0], turn: S.turn, control: S.kind,
+        t, type: 'cross', veh: v.id, node, link: L.id, lane: v.lane, out: v.route[0], turn: S.turn, control: S.kind,
         color: S.color, turnOnRed: S.turnOnRed, yellowGo: S.yellowGo || !!(v.ydec && v.ydec.node === node && v.ydec.go),
         claimed: held, stoppedFor: v.stopNode === node ? t - v.stopAt : 0,
       });
@@ -1023,6 +1326,10 @@ export class Engine {
     v.v = vNew;
     v.a = a;
     v.dist += ds;
+    if (v.latOff !== 0) {
+      const k = dt / this.cfg.laneChange.durationSeconds;
+      v.latOff = Math.abs(v.latOff) <= k ? 0 : v.latOff - Math.sign(v.latOff) * k;
+    }
 
     const Lc = links[v.link];
     const line = Lc.length - Lc.stopBack;
@@ -1044,24 +1351,31 @@ export class Engine {
       const from = links[v.link];
       // Started past the line (inserted there): make its claims final now.
       if (v.boxes.some((b) => b.tent && b.at === from.to)) this.#commit(v, from, t1);
-      const arr = this.onLink[v.link];
+      const arr = this.onLink[v.link][v.lane];
       arr.splice(arr.indexOf(v), 1);
-      touched.add(v.link);
+      touched.add(arr);
       v.s -= from.length;
       v.prev = v.link;
-      v.trail.unshift(v.link);
-      // Keep only the links the body can still cover.
+      v.prevLane = v.lane;
+      v.trail.unshift({ link: v.link, lane: v.lane });
+      // Keep only the lanes the body can still cover.
       let cover = v.s;
       for (let k = 0; k < v.trail.length; k++) {
         if (cover >= v.len) { v.trail.length = k; break; }
-        cover += links[v.trail[k]].length;
+        cover += links[v.trail[k].link].length;
       }
       if (v.zoneNode === from.to) v.zoneNode = -1;
-      v.link = /** @type {number} */ (v.route.shift());
+      const nextLink = /** @type {number} */ (v.route.shift());
+      const fromLane = v.lane;
+      v.lane = this.#nextLane(v.link, v.lane, nextLink);
+      v.link = nextLink;
+      this.#pickEntryLane(v, from.id, fromLane);
       v.stopNode = -1;
       v.greenWait = null;
+      v.wantLane = -1;
+      v.wantSince = -1;
       this.#insertSorted(v);
-      touched.add(v.link);
+      touched.add(this.onLink[v.link][v.lane]);
       const entered = v.boxes.find((b) => b.out === v.link && !b.passed);
       if (entered) { entered.passed = true; entered.enterDist = v.dist - v.s; }
       this.#extendRoute(v);
@@ -1084,17 +1398,17 @@ export class Engine {
   }
 
   #remove(v, touched) {
-    const arr = this.onLink[v.link];
+    const arr = this.onLink[v.link][v.lane];
     const i = arr.indexOf(v);
     if (i >= 0) arr.splice(i, 1);
-    touched.add(v.link);
+    touched.add(arr);
     for (const b of v.boxes) this.#unclaim(b);
     v.boxes = [];
     v.dead = true;
   }
 
   #insertSorted(v) {
-    const arr = this.onLink[v.link];
+    const arr = this.onLink[v.link][v.lane];
     let j = arr.length;
     while (j > 0 && arr[j - 1].s < v.s) j--;
     arr.splice(j, 0, v);
@@ -1109,7 +1423,7 @@ export class Engine {
     let last = v.route.length > 0 ? v.route[v.route.length - 1] : v.link;
     const look = this.cfg.simulation.routeLookaheadM;
     while (dist < look && !this.isBoundary[links[last].to]) {
-      const next = this.#chooseNext(last);
+      const next = this.#chooseNext(last, -1);
       if (next < 0) break;
       v.route.push(next);
       dist += links[next].length;
@@ -1117,9 +1431,51 @@ export class Engine {
     }
   }
 
-  /** Random turn by left/through/right probabilities; U-turns only if nothing else. */
-  #chooseNext(link) {
-    const all = this.movesFrom[link];
+  /**
+   * Entering a wider road, a vehicle may take any of the added lanes its lane
+   * reaches: the one nearest its default lane among those serving its turns
+   * ahead, if there is room in it.
+   */
+  #pickEntryLane(v, from, fromLane) {
+    const mid = this.#mvId(from, v.link);
+    if (mid < 0) return;
+    const sp = this.laneSpan[mid];
+    const lo = sp.lo[fromLane];
+    const hi = sp.hi[fromLane];
+    if (lo < 0 || lo === hi) return;
+    const want = this.#targetLanes(v);
+    if ((want >> v.lane) & 1) return;
+    let best = -1;
+    for (let i = lo; i <= hi; i++) {
+      if (!((want >> i) & 1)) continue;
+      if (best >= 0 && Math.abs(i - v.lane) >= Math.abs(best - v.lane)) continue;
+      const lead = this.#leaderAt(v.link, i, v.s, v.route, v);
+      if (lead.gap >= this.cfg.idm.minGapM + 0.5 * v.v) best = i;
+    }
+    if (best >= 0) { v.latOff += v.lane - best; v.lane = best; }
+  }
+
+  /**
+   * A driver who cannot reach the lane for its next turn takes a turn its
+   * current lane serves instead (random-turn routing only).
+   */
+  #reroute(v) {
+    const next = this.#chooseNext(v.link, v.lane);
+    if (next < 0 || next === v.route[0]) return;
+    v.route = [next];
+    this.#extendRoute(v);
+    this.stats.rerouted++;
+    v.wantLane = -1;
+    v.wantSince = -1;
+  }
+
+  /**
+   * Random turn by left/through/right probabilities; U-turns only if nothing
+   * else. With lane >= 0, only turns that lane serves.
+   */
+  #chooseNext(link, lane) {
+    let all = this.movesFrom[link];
+    if (lane >= 0) all = all.filter((m) => this.laneMap[m.id][lane] >= 0);
     if (all.length === 0) return -1;
     // Prefer movements that keep a way out of the region; then avoid U-turns.
     let cand = all.filter((m) => this.canExit[m.to]);
@@ -1142,64 +1498,32 @@ export class Engine {
   }
 
   /**
-   * Insert a vehicle at the generator point if the lane has room at a safe
-   * gap. Returns false to keep it waiting in the generator's queue.
+   * Insert a vehicle at the generator point if a lane has room at a safe
+   * gap. With several lanes, the lane is drawn at random in proportion to
+   * the free space around the point in each (spec 5). Returns false to keep
+   * it waiting in the generator's queue.
    */
   #tryInsert(g, type, t1) {
-    const cfg = this.cfg;
-    const vt = cfg.vehicleTypes[type];
     const L = this.net.links[g.def.link];
-    const s = g.def.s;
-    const len = vt.lengthM;
-    const s0 = cfg.idm.minGapM;
-    const arr = this.onLink[L.id];
-    const rear = s - len;
     // Never insert into a junction area that someone is crossing.
-    if (rear < L.startClear && this.claims[L.from].length > 0) return false;
-    this.#buildHangers();
-    let leader = null;
-    let follower = null;
-    for (const o of arr) {
-      if (o.s - o.len < s + s0 && o.s > rear - s0) return false; // overlaps the slot
-      if (o.s >= s) leader = o; // arr is front-first: the last such is closest ahead
-      else if (!follower) follower = o;
+    if (g.def.s - this.cfg.vehicleTypes[type].lengthM < L.startClear && this.claims[L.from].length > 0) return false;
+    const opts = [];
+    for (let lane = 0; lane < this.nLanes[L.id]; lane++) {
+      const o = this.#insertCheck(L, lane, g.def.s, type);
+      if (o) opts.push({ lane, ...o });
     }
-    for (const h of this.hang[L.id] ?? []) {
-      if (h.rear < s + s0) return false; // a tail occupies the slot or is too close ahead
+    if (opts.length === 0) return false;
+    let pick = opts[0];
+    if (opts.length > 1) {
+      const total = opts.reduce((x, o) => x + o.free, 0);
+      let r = g.laneRng.next() * total;
+      for (const o of opts) { r -= o.free; pick = o; if (r < 0) break; }
     }
-    // A vehicle about to enter this link from upstream counts as a follower.
-    let followGap = follower ? rear - follower.s : Infinity;
-    let followSpeed = follower ? follower.v : 0;
-    let followT = follower ? follower.p.T : 0;
-    if (!follower) {
-      for (const f of this.feeders[L.id]) {
-        const fa = this.onLink[f];
-        if (fa.length === 0) continue;
-        const fv = fa[0];
-        if (fv.route[0] !== L.id) continue;
-        const gap = this.net.links[f].length - fv.s + rear;
-        if (gap < followGap) { followGap = gap; followSpeed = fv.v; followT = fv.p.T; }
-      }
-    }
-    if (followGap < s0 + followSpeed * followT) return false;
-    // Vehicles just past the end of this link whose rear still hangs back onto it.
-    for (const m of this.movesFrom[L.id]) {
-      const na = this.onLink[m.to];
-      if (na.length > 0) {
-        const last = na[na.length - 1];
-        if (L.length - s + (last.s - last.len) < s0) return false;
-      }
-    }
-    let speed = L.speed;
-    if (leader) {
-      const gap = leader.s - leader.len - s;
-      if (gap < s0) return false;
-      speed = Math.min(speed, leader.v + Math.max(0, (gap - s0) / vt.timeHeadway));
-    }
-    const v = this.#makeVehicle(type, L.id, s, speed, g.def.id, t1);
+    const v = this.#makeVehicle(type, L.id, g.def.s, pick.speed, g.def.id, t1);
+    v.lane = pick.lane;
     v.v = Math.min(v.v, L.speed * v.f);
     this.#insertSorted(v);
-    this.onLink[L.id].forEach((x, i) => { x.idx = i; });
+    this.onLink[L.id][v.lane].forEach((x, i) => { x.idx = i; });
     this.#extendRoute(v);
     this.vehicles.push(v);
     this.stats.spawned++;
@@ -1207,19 +1531,76 @@ export class Engine {
   }
 
   /**
+   * Room for a new vehicle with its front at s in a lane: null, or its
+   * starting speed and the free space (m) around the slot.
+   */
+  #insertCheck(L, lane, s, type) {
+    const cfg = this.cfg;
+    const vt = cfg.vehicleTypes[type];
+    const len = vt.lengthM;
+    const s0 = cfg.idm.minGapM;
+    const cap = cfg.simulation.routeLookaheadM;
+    const rear = s - len;
+    let leader = null;
+    let follower = null;
+    for (const o of this.onLink[L.id][lane]) {
+      if (o.s - o.len < s + s0 && o.s > rear - s0) return null; // overlaps the slot
+      if (o.s >= s) leader = o; // front-first: the last such is closest ahead
+      else if (!follower) follower = o;
+    }
+    let aheadGap = leader ? leader.s - leader.len - s : Infinity;
+    for (const h of this.hang[L.id * LK + lane] ?? []) {
+      if (h.rear < s + s0) return null; // a tail occupies the slot or is too close ahead
+      aheadGap = Math.min(aheadGap, h.rear - s);
+    }
+    // A vehicle about to enter this lane from upstream counts as a follower.
+    let followGap = follower ? rear - follower.s : Infinity;
+    let followSpeed = follower ? follower.v : 0;
+    let followT = follower ? follower.p.T : 0;
+    if (!follower) {
+      for (const f of this.feeders[L.id]) {
+        for (let ln = 0; ln < this.nLanes[f]; ln++) {
+          const fv = this.onLink[f][ln][0];
+          if (!fv || fv.route[0] !== L.id || this.#nextLane(f, ln, L.id) !== lane) continue;
+          const gap = this.net.links[f].length - fv.s + rear;
+          if (gap < followGap) { followGap = gap; followSpeed = fv.v; followT = fv.p.T; }
+        }
+      }
+    }
+    if (followGap < s0 + followSpeed * followT) return null;
+    // Vehicles just past the end of this link whose rear is close ahead.
+    for (const m of this.movesFrom[L.id]) {
+      const na = this.onLink[m.to][this.#nextLane(L.id, lane, m.to)];
+      if (na.length > 0) {
+        const last = na[na.length - 1];
+        if (L.length - s + (last.s - last.len) < s0) return null;
+      }
+    }
+    let speed = L.speed;
+    if (leader) {
+      const gap = leader.s - leader.len - s;
+      if (gap < s0) return null;
+      speed = Math.min(speed, leader.v + Math.max(0, (gap - s0) / vt.timeHeadway));
+    }
+    const free = Math.min(aheadGap, cap) + Math.min(followGap, cap);
+    return { speed, free: Math.max(free, 1) };
+  }
+
+  /**
    * Add one vehicle with a fixed route (scenario tests; destinations in
    * milestone 6). It leaves the network at the end of its route.
-   * @param {{type?:string, link:number, s:number, speed?:number, route:number[], f?:number}} o
+   * @param {{type?:string, link:number, lane?:number, s:number, speed?:number, route:number[], f?:number}} o
    * @returns {number} Vehicle id.
    */
   addVehicle(o) {
     const v = this.#makeVehicle(o.type ?? 'car', o.link, o.s, o.speed ?? 0, 'manual', this.simTime);
     if (o.f !== undefined) v.f = o.f;
     v.v = o.speed ?? 0;
+    v.lane = Math.min(o.lane ?? 0, this.nLanes[o.link] - 1);
     v.route = [...o.route];
     v.fixed = true;
     this.#insertSorted(v);
-    this.onLink[o.link].forEach((x, i) => { x.idx = i; });
+    this.onLink[o.link][v.lane].forEach((x, i) => { x.idx = i; });
     this.vehicles.push(v);
     this.stats.spawned++;
     return v.id;
@@ -1234,7 +1615,8 @@ export class Engine {
     return {
       id: this.nextId++, type, len: vt.lengthM, width: vt.widthM,
       p: { a: vt.maxAccel, b: vt.comfortDecel, T: vt.timeHeadway, s0: cfg.idm.minGapM, delta: cfg.idm.accelExponent, bMax: cfg.idm.maxBrakingMps2 },
-      f, link, prev: -1, trail: /** @type {number[]} */ ([]), s, v: speed, a: 0, idx: 0,
+      f, link, lane: 0, prev: -1, prevLane: 0, trail: /** @type {{link:number, lane:number}[]} */ ([]), s, v: speed, a: 0, idx: 0,
+      latOff: 0, lcAt: -Infinity, wantLane: -1, wantSince: -1, lanes: 0, blockLane: 0,
       route: /** @type {number[]} */ ([]), boxes: /** @type {any[]} */ ([]), fixed: false,
       spawn: t, gen, waitSince: -1, blockedSince: -1, dist: 0, dead: false,
       go: null, plan: null, v0: 0, leader: null, blockLink: -1, waitFor: null,
@@ -1267,6 +1649,8 @@ export class Engine {
     return {
       ...this.snapshot(),
       noExit: this.stats.noExit,
+      laneChanges: this.stats.laneChanges,
+      rerouted: this.stats.rerouted,
       gridlocks: this.gridlocks.length,
       recentGridlocks: this.gridlocks.slice(-5),
       avgSpeed: n ? this.vehicles.reduce((s, v) => s + v.v, 0) / n : 0,
@@ -1312,7 +1696,7 @@ export class Engine {
 
   /** Full vehicle state, for determinism tests. */
   vehicleState() {
-    return this.vehicles.map((v) => ({ id: v.id, type: v.type, link: v.link, s: v.s, v: v.v, route: [...v.route] }));
+    return this.vehicles.map((v) => ({ id: v.id, type: v.type, link: v.link, lane: v.lane, s: v.s, v: v.v, route: [...v.route] }));
   }
 
   /** Vehicle by id (tests and the inspector), or null. @param {number} id */
@@ -1328,11 +1712,11 @@ export class Engine {
     if (!this.net) return [];
     this.#buildHangers();
     const found = [];
-    this.onLink.forEach((arr, link) => {
+    this.onLink.forEach((lanes, link) => lanes.forEach((arr, lane) => {
       const L = this.net.links[link];
       /** @type {[number, number, number][]} [start, end, vehicle id] */
       const iv = arr.map((v) => [Math.max(0, v.s - v.len), v.s, v.id]);
-      for (const h of this.hang[link] ?? []) iv.push([Math.max(0, h.rear), L.length, h.veh.id]);
+      for (const h of this.hang[link * LK + lane] ?? []) iv.push([Math.max(0, h.rear), L.length, h.veh.id]);
       if (iv.length < 2) return;
       iv.sort((a, b) => a[0] - b[0]);
       for (let i = 1; i < iv.length; i++) {
@@ -1340,7 +1724,7 @@ export class Engine {
           if (iv[j][1] > iv[i][0] + 1e-6 && iv[j][2] !== iv[i][2]) found.push([iv[j][2], iv[i][2], link]);
         }
       }
-    });
+    }));
     return found;
   }
 
@@ -1372,9 +1756,10 @@ export class Engine {
     let k = 0;
     for (const v of this.vehicles) {
       let link = v.link;
+      let lat = v.lane + v.latOff;
       let s = v.s - v.len / 2;
-      if (s < 0 && v.prev >= 0) { link = v.prev; s += this.net.links[link].length; }
-      const [x, y, h] = this.#pointAt(link, s);
+      if (s < 0 && v.prev >= 0) { link = v.prev; lat = v.prevLane + v.latOff; s += this.net.links[link].length; }
+      const [x, y, h] = this.#pointAt(link, s, lat);
       out[k++] = x; out[k++] = y; out[k++] = h;
       out[k++] = v.len; out[k++] = v.width;
       out[k++] = TYPE_ORDER.indexOf(v.type);
@@ -1384,9 +1769,10 @@ export class Engine {
     return out;
   }
 
-  /** World position and heading at distance s along a link's right lane. */
-  #pointAt(link, s) {
-    const { pts, cum, offset } = this.geom[link];
+  /** World position and heading at distance s along a link, lat lanes left of its right-most lane. */
+  #pointAt(link, s, lat) {
+    const { pts, cum, offset: right } = this.geom[link];
+    const offset = right - lat * this.cfg.laneWidthMeters;
     const n = pts.length;
     s = Math.max(0, Math.min(s, cum[n - 1]));
     let lo = 0;

@@ -2,6 +2,7 @@
 // definitions, rate-series CSV import, and pre-run validation (spec 5).
 
 import { isLocalDateTime, toSimSeconds } from './time.js';
+import { mixIsValid, mixTotal } from './mix.js';
 
 /**
  * @typedef {object} GeneratorSettings
@@ -66,8 +67,7 @@ export function validateGenerators(gens, network, scenarioStart) {
         if (!Number.isInteger(r.count) || r.count < 0) errs.push(`${who}: rate series counts must be whole numbers ≥ 0.`);
       }
     }
-    const total = Object.values(g.mix).reduce((a, b) => a + b, 0);
-    if (Math.abs(total - 100) > 1e-6) errs.push(`${who}: the vehicle mix totals ${Number(total.toFixed(1))}%, not 100%.`);
+    if (!mixIsValid(g.mix)) errs.push(`${who}: the vehicle mix totals ${mixTotal(g.mix)}%, not 100%.`);
     const link = network?.links[g.link];
     if (!link) errs.push(`${who}: its location is not on a drivable road.`);
     else if (!(g.s >= 0 && g.s <= link.length)) errs.push(`${who}: its location is off the road segment.`);

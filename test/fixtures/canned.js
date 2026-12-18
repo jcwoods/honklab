@@ -110,6 +110,28 @@ export function merge() {
   return { net, m: node('m') };
 }
 
+/** A straight one-way road west to east with the given lanes (360 m inside the box). */
+export function straight(lanes = 2, maxspeed = '45 mph') {
+  const { net } = make({
+    nodes: { w: [-200, 0], e: [200, 0] },
+    ways: [{ nodes: ['w', 'e'], tags: road('primary', { maxspeed, oneway: 'yes', lanes: String(lanes) }) }],
+  });
+  return { net, link: net.links[0] };
+}
+
+/** A one-way road west to east whose 2 lanes drop to 1 at x = 0 (a joint). */
+export function laneDrop() {
+  const { net, node } = make({
+    nodes: { w: [-200, 0], j: [0, 0], e: [200, 0] },
+    ways: [
+      { nodes: ['w', 'j'], tags: road('primary', { maxspeed: '35 mph', oneway: 'yes', lanes: '2' }) },
+      { nodes: ['j', 'e'], tags: road('primary', { maxspeed: '35 mph', oneway: 'yes', lanes: '1' }) },
+    ],
+  });
+  const j = node('j');
+  return { net, j, up: net.links.find((l) => l.to === j), down: net.links.find((l) => l.from === j) };
+}
+
 /** Shortest list of links (after `from`) leading onto `to`, following movements. */
 export function pathTo(net, from, to) {
   const prev = new Map([[from, -1]]);

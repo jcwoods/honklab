@@ -122,7 +122,8 @@
               <button id="gen-series-import" type="button">Import CSV…</button>
               <div id="gen-series-errors" class="sum-warn"></div>
             </div>
-            <p class="muted" id="gen-mix"></p>
+            <h3>Vehicle mix</h3>
+            <div id="gen-mix"></div>
             <p class="muted" id="gen-where"></p>
             <div class="rp-row">
               <button id="gen-delete" type="button">Delete generator</button>
@@ -138,6 +139,11 @@
             <label>Random seed <input id="sc-seed" type="number" min="0" step="1"></label>
             <label>&nbsp;<button id="sc-reroll" type="button" title="Pick a new random seed">Re-roll</button></label>
           </div>
+          <details id="sc-mix-box">
+            <summary>Default vehicle mix <span id="sc-mix-sum" class="muted"></span></summary>
+            <p class="muted">New generators copy this mix.</p>
+            <div id="sc-mix"></div>
+          </details>
         </div>
         <h2>Generators</h2>
         <ul id="gen-list" class="rp-list"></ul>

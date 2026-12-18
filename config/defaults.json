@@ -174,7 +174,16 @@
     "mandatoryLookaheadM": 150,
     "mobilPoliteness": 0.3,
     "mobilThresholdMps2": 0.2,
-    "mobilSafeDecelMps2": 4.0
+    "mobilSafeDecelMps2": 4.0,
+    "$comment": "Below: milestone 5 assumptions, not fixed by the spec.",
+    "discretionaryIntervalSeconds": 0.5,
+    "cooldownSeconds": 3.0,
+    "durationSeconds": 2.0,
+    "minGapM": 1.0,
+    "passingLookbackM": 60,
+    "courtesySpeedMps": 5.0,
+    "courtesyGapM": 15,
+    "giveUpSeconds": 5.0
   },
   "signals": {
     "greenSeconds": 30,

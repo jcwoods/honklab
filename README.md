@@ -31,13 +31,19 @@ See `Traffic flow simulator specification.md` for the full specification.
 | 2. Region and map | Done |
 | 3. Core simulation | Done |
 | 4. Devices and editor | Done |
-| 5–7 | Not started |
+| 5. Lanes and vehicle types | Done |
+| 6–7 | Not started |
 
 Junctions follow the Georgia rules of spec section 6: signals (with yellow,
 turn on red and protected or permissive lefts), stop and all-way stop, yield,
-flashing signals, uncontrolled intersections, roundabouts and merges. The
-passing-lane law needs multi-lane roads and arrives with milestone 5; until
-then every road is driven single file in its right-hand lane.
+flashing signals, uncontrolled intersections, roundabouts and merges.
+
+Roads have lanes (`src/sim/network/lanes.js`): `turn:lanes` where tagged,
+otherwise the right lane turns right and the left lane turns left. Vehicles
+move to the lane for their next turn from 150 m before it, overtake by MOBIL,
+keep right when overtaken in the left lane (Georgia passing-lane law), and
+merge with an acceptable gap where a lane ends. A random-turn driver who cannot
+reach its lane takes a turn its lane serves instead.
 
 ## Quick demo
 
@@ -47,6 +53,9 @@ then every road is driven single file in its right-hand lane.
 4. The **Statistics** tab shows vehicle counts and per-generator insertion results.
 5. Click a signal or sign to edit it in the Inspector, or use the 🚦 ⯃ ▽ ✺ tools and
    click an intersection to add one. Signal heads show live colors while running.
+6. Each generator has a vehicle mix editor (sliders and fields, Normalize, Reset to
+   scenario default); the scenario's default mix is under **Scenario**. A mix that
+   does not total 100% blocks the run.
 
 Screenshot test aid: `TRAFFICSIM_SCREENSHOT=out.png npm start -- --ozone-platform=x11`
 (on Wayland, Electron's page capture can return a stale frame).

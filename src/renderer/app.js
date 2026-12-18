@@ -8,6 +8,8 @@ import { MapView } from './map-view.js';
 import { DeviceEditor, TYPE_NAMES, deviceTitle } from './device-editor.js';
 import { deviceAt, makeDevice, validateDevice } from '../sim/devices/devices.js';
 import { RegionPicker } from './region-picker.js';
+import { MixEditor } from './mix-editor.js';
+import { mixIsValid, mixTotal } from '../shared/mix.js';
 
 const $ = (id) => /** @type {any} */ (document.getElementById(id));
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -202,6 +204,17 @@ $('sc-seed').onchange = (e) => {
   const v = Number(e.target.value);
   if (Number.isInteger(v) && v >= 0) { scenario.seed = v >>> 0; sendScenario(); }
 };
+const scMix = new MixEditor($('sc-mix'), {
+  types: defaults.vehicleTypes,
+  onChange: (mix) => { scenario.defaultMix = mix; renderDefaultMixSummary(); },
+});
+function renderDefaultMixSummary() {
+  $('sc-mix-sum').textContent = mixIsValid(scenario.defaultMix)
+    ? `(${TYPE_KEYS.map((t) => `${scenario.defaultMix[t]}`).join(' / ')} %)`
+    : `(totals ${mixTotal(scenario.defaultMix)}%, not 100%)`;
+}
+scMix.show(scenario.defaultMix);
+renderDefaultMixSummary();
 $('sc-reroll').onclick = () => {
   scenario.seed = Math.floor(Math.random() * 4294967296) >>> 0;
   $('sc-seed').value = String(scenario.seed);
@@ -282,13 +295,19 @@ function renderGeneratorEditor() {
   $('gen-series-interval').value = String(g.series?.intervalMinutes ?? 60);
   $('gen-series-rows').value = (g.series?.rows ?? []).map((r) => `${r.start.slice(0, 10) === scenario.startTime.slice(0, 10) ? r.start.slice(11) : r.start},${r.count}`).join('\n');
   $('gen-series-errors').textContent = '';
-  $('gen-mix').textContent = `Vehicle mix: ${TYPE_KEYS.map((t) => `${defaults.vehicleTypes[t].label} ${g.mix[t]}%`).join(', ')} (scenario default; editable in milestone 5).`;
+  genMix.show(g.mix);
   const l = network?.links[g.link];
   const e = l ? network.edges[l.edge] : null;
   $('gen-where').textContent = e
     ? `On ${e.name ?? `an unnamed ${e.highway} road`}, ${Math.round(metersToFeet(g.s))} ft from the start of the segment, ${l.lanes} lane${l.lanes > 1 ? 's' : ''}, limit ${Math.round(mpsToMph(l.speed))} mph.`
     : '';
 }
+
+const genMix = new MixEditor($('gen-mix'), {
+  types: defaults.vehicleTypes,
+  onChange: (mix) => editGen((g) => { g.mix = mix; }),
+  getDefault: () => scenario.defaultMix,
+});
 
 /** Apply an edit to the selected generator and restart the run. */
 function editGen(fn) {
@@ -422,6 +441,8 @@ function renderStats(s) {
     row('Average speed', `${mpsToMph(s.avgSpeed).toFixed(1)} mph`),
     row('Average trip time', s.completed ? mm(s.avgTripTime) : '—'),
     row('Gridlocks resolved', s.gridlocks),
+    row('Lane changes', s.laneChanges),
+    row('Turns changed (lane not reached)', s.rerouted),
   ].join('');
   $('stats-gens').innerHTML = s.generators.length === 0 ? '<tr><td class="muted">No enabled generators.</td></tr>'
     : '<tr><th>Name</th><th title="Scheduled">Sched</th><th title="Inserted">Ins</th><th title="Waiting to be inserted">Wait</th><th title="Inserted later than scheduled">Late</th><th title="Average insertion delay">Delay</th></tr>' +

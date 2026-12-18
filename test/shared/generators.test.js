@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseRateCsv, toEngineGenerators, validateGenerators } from '../../src/shared/generators.js';
 import { addSeconds, toSimSeconds } from '../../src/shared/time.js';
+import { mixIsValid, mixTotal, normalizeMix } from '../../src/shared/mix.js';
 
 const START = '2026-12-17T07:00';
 const net = { links: [{ id: 0, length: 100 }] };
@@ -45,5 +46,31 @@ describe('toEngineGenerators', () => {
   it('converts times and a rate series to seconds since the start', () => {
     const [g] = toEngineGenerators([{ ...base, series: { intervalMinutes: 60, rows: [{ start: '2026-12-17T08:00', count: 10 }] } }], START);
     expect(g.timing).toMatchObject({ start: 0, stop: 7200, series: { intervalSeconds: 3600, intervals: [{ start: 3600, count: 10 }] } });
+  });
+});
+
+describe('vehicle mix (milestone 5)', () => {
+  it('blocks the run while an enabled generator does not total 100%, naming it', () => {
+    const errs = validateGenerators([{ ...base, mix: { ...base.mix, car: 77.9 } }], net, START);
+    expect(errs).toEqual(['Generator "North": the vehicle mix totals 99.9%, not 100%.']);
+    expect(validateGenerators([{ ...base, mix: { car: 33.3, pickup: 33.3, bus: 33.4 } }], net, START)).toEqual([]);
+  });
+
+  it('totals without float noise', () => {
+    expect(mixTotal({ a: 0.1, b: 0.2, c: 99.7 })).toBe(100);
+    expect(mixIsValid({ a: 0.1, b: 0.2, c: 99.7 })).toBe(true);
+    expect(mixIsValid({ a: 50, b: 49.9 })).toBe(false);
+  });
+
+  it('normalizes to exactly 100% in 0.1% steps', () => {
+    const m = normalizeMix({ car: 1, pickup: 1, bus: 1 });
+    expect(m).toEqual({ car: 33.4, pickup: 33.3, bus: 33.3 });
+    expect(mixTotal(m)).toBe(100);
+    expect(normalizeMix({ car: 39, pickup: 7, bus: 4 })).toEqual({ car: 78, pickup: 14, bus: 8 });
+    expect(normalizeMix({ car: 0, bus: 0 })).toBeNull();
+    for (let k = 0; k < 50; k++) {
+      const r = { a: (k * 7.3) % 13, b: (k * 3.1) % 5, c: 0.1 + ((k * 1.7) % 9) };
+      expect(mixIsValid(normalizeMix(r))).toBe(true);
+    }
   });
 });
