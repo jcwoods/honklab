@@ -2,6 +2,8 @@
 
 Desktop traffic simulator for OpenStreetMap road networks under Georgia traffic law.
 See `Traffic flow simulator specification.md` for the full specification.
+See [docs/user-guide.md](docs/user-guide.md) for the user guide: every feature,
+the model, the scenario file format and a reference for every configuration key.
 
 ## Commands
 
