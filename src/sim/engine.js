@@ -325,6 +325,8 @@ export class Engine {
     this.stats = { spawned: 0, completed: 0, timedOut: 0, noExit: 0, tripTimeSum: 0, laneChanges: 0, rerouted: 0, arrived: 0 };
     /** Arrivals per destination id. @type {Record<string, number>} */
     this.arrivals = {};
+    /** Samples of { t, active, avgSpeed } for the history chart (spec 8). */
+    this.history = [];
     /** @type {any[]} active vehicles, ordered by id */
     this.vehicles = [];
     this.nextId = 1;
@@ -351,6 +353,8 @@ export class Engine {
     this.claims = this.net.nodes.map(() => /** @type {any[]} */ ([]));
     /** Time the last vehicle on each link crossed its stop line. */
     this.lastDepart = new Float64Array(this.net.links.length).fill(-Infinity);
+    /** Stop-line crossings per approach link: times and the delay each vehicle had on the link. */
+    this.passLog = this.net.links.map(() => /** @type {{t:number, delay:number}[]} */ ([]));
     this.gens = this.options.generators.filter((g) => g.enabled).map((def) => ({
       def,
       plan: buildSchedule(def.timing, subSeed(this.options.seed, `gen:${def.id}`)),
@@ -422,7 +426,11 @@ export class Engine {
     const limit = this.cfg.simulation.randomTurnTimeoutSeconds;
     if (this.vehicles.some((v) => t1 - v.spawn > limit)) {
       for (const v of this.vehicles) {
-        if (t1 - v.spawn > limit) { this.#remove(v, touched); this.stats.timedOut++; }
+        if (t1 - v.spawn > limit) {
+          this.#remove(v, touched);
+          this.stats.timedOut++;
+          if (this.events) this.events.push({ t: t1, type: 'exit', veh: v.id, reason: 'timeout' });
+        }
       }
       this.vehicles = this.vehicles.filter((v) => !v.dead);
       for (const arr of touched) arr.forEach((v, i) => { v.idx = i; });
@@ -444,6 +452,16 @@ export class Engine {
     }
 
     this.stepCount += 1;
+
+    // 6. History samples for the statistics chart.
+    const sim = this.cfg.simulation;
+    const every = Math.max(1, Math.round(sim.statsHistoryIntervalSeconds / dt));
+    if (this.stepCount % every === 0) {
+      const n = this.vehicles.length;
+      this.history.push({ t: t1, active: n, avgSpeed: n ? this.vehicles.reduce((x, v) => x + v.v, 0) / n : 0 });
+      const keep = Math.ceil(sim.statsHistorySimSeconds / sim.statsHistoryIntervalSeconds) + 1;
+      if (this.history.length > keep) this.history.splice(0, this.history.length - keep);
+    }
   }
 
   /**
@@ -1363,6 +1381,13 @@ export class Engine {
     let had = false;
     for (const b of v.boxes) if (b.tent && b.at === node) { b.tent = false; had = true; }
     this.lastDepart[L.id] = t;
+    const log = this.passLog[L.id];
+    log.push({ t, delay: v.delay });
+    if (log[0].t <= t - this.cfg.simulation.statsHistorySimSeconds) {
+      let k = 0;
+      while (log[k].t <= t - this.cfg.simulation.statsHistorySimSeconds) k++;
+      log.splice(0, k);
+    }
     if (this.events) {
       const held = had || v.boxes.some((b) => b.node === node && b.out === v.route[0] && !b.passed);
       const S = this.#status(v, L.id, v.route, 0, 0, false, t - this.options.timestep);
@@ -1394,6 +1419,8 @@ export class Engine {
     v.v = vNew;
     v.a = a;
     v.dist += ds;
+    // Delay: time lost against driving at the speed limit on this link.
+    v.delay += dt * Math.max(0, 1 - vNew / this.net.links[v.link].speed);
     if (v.latOff !== 0) {
       const k = dt / this.cfg.laneChange.durationSeconds;
       v.latOff = Math.abs(v.latOff) <= k ? 0 : v.latOff - Math.sign(v.latOff) * k;
@@ -1412,10 +1439,12 @@ export class Engine {
           else {
             this.stats.completed++;
             this.stats.tripTimeSum += t1 - v.spawn;
+            if (this.events) this.events.push({ t: t1, type: 'exit', veh: v.id, reason: 'boundary' });
           }
         } else {
           this.stats.timedOut++;
           this.stats.noExit++;
+          if (this.events) this.events.push({ t: t1, type: 'exit', veh: v.id, reason: 'noExit' });
         }
         return;
       }
@@ -1445,6 +1474,7 @@ export class Engine {
       v.greenWait = null;
       v.wantLane = -1;
       v.wantSince = -1;
+      v.delay = 0;
       this.#insertSorted(v);
       touched.add(this.onLink[v.link][v.lane]);
       const entered = v.boxes.find((b) => b.out === v.link && !b.passed);
@@ -1480,7 +1510,10 @@ export class Engine {
     this.stats.arrived++;
     this.stats.tripTimeSum += t1 - v.spawn;
     if (v.destId !== null) this.arrivals[v.destId] = (this.arrivals[v.destId] ?? 0) + 1;
-    if (this.events) this.events.push({ t: t1, type: 'arrive', veh: v.id, dest: v.destId, link: v.link, s: v.s });
+    if (this.events) {
+      this.events.push({ t: t1, type: 'arrive', veh: v.id, dest: v.destId, link: v.link, s: v.s });
+      this.events.push({ t: t1, type: 'exit', veh: v.id, reason: 'arrived' });
+    }
   }
 
   #remove(v, touched) {
@@ -1631,6 +1664,7 @@ export class Engine {
     }
     this.vehicles.push(v);
     this.stats.spawned++;
+    if (this.events) this.events.push({ t: t1, type: 'spawn', veh: v.id, gen: g.def.id, vtype: type, lane: v.lane });
     return true;
   }
 
@@ -1722,6 +1756,7 @@ export class Engine {
       p: { a: vt.maxAccel, b: vt.comfortDecel, T: vt.timeHeadway, s0: cfg.idm.minGapM, delta: cfg.idm.accelExponent, bMax: cfg.idm.maxBrakingMps2 },
       f, link, lane: 0, prev: -1, prevLane: 0, trail: /** @type {{link:number, lane:number}[]} */ ([]), s, v: speed, a: 0, idx: 0,
       latOff: 0, lcAt: -Infinity, wantLane: -1, wantSince: -1, lanes: 0, blockLane: 0,
+      delay: 0,
       dest: /** @type {null | {link:number, s:number}} */ (null), destId: /** @type {string|null} */ (null), turnProbs: null,
       route: /** @type {number[]} */ ([]), boxes: /** @type {any[]} */ ([]), fixed: false,
       spawn: t, gen, waitSince: -1, blockedSince: -1, dist: 0, dead: false,
@@ -1757,6 +1792,7 @@ export class Engine {
       noExit: this.stats.noExit,
       laneChanges: this.stats.laneChanges,
       arrived: this.stats.arrived,
+      history: this.history.map((h) => ({ ...h })),
       arrivals: { ...this.arrivals },
       rerouted: this.stats.rerouted,
       gridlocks: this.gridlocks.length,
@@ -1800,6 +1836,63 @@ export class Engine {
         }),
       };
     });
+  }
+
+  /**
+   * Live statistics per device (spec 8): per approach, the queue (vehicles
+   * and meters back from the stop line), and over the last 15 simulated
+   * minutes the vehicles that passed the line and their average delay on
+   * the approach. Signals add their phase and time to the next change.
+   */
+  deviceStats() {
+    if (!this.net) return [];
+    const now = this.simTime;
+    const window = this.cfg.simulation.statsHistorySimSeconds;
+    const sigById = new Map(this.signalStates().map((s) => [s.id, s]));
+    return this.devices.map((d) => {
+      const links = d.approaches.map((a) => (typeof a === 'number' ? a : a.link));
+      const approaches = links.map((link) => {
+        const log = this.passLog[link];
+        let k = 0;
+        while (k < log.length && log[k].t <= now - window) k++;
+        if (k > 0) log.splice(0, k);
+        const q = this.queueOn(link);
+        return {
+          link,
+          queueVehicles: q.vehicles,
+          queueMeters: q.meters,
+          passed: log.length,
+          avgDelay: log.length ? log.reduce((x, p) => x + p.delay, 0) / log.length : 0,
+        };
+      });
+      const sig = sigById.get(d.id);
+      return { id: d.id, type: d.type, approaches, signal: sig ? { phase: sig.phase, interval: sig.interval, remaining: sig.remaining } : null };
+    });
+  }
+
+  /**
+   * Queue at a link's stop line: per lane, the slow vehicles (below the queue
+   * speed) standing one behind the other from the line; vehicles summed over
+   * the lanes, meters the longest lane's.
+   * @param {number} link
+   */
+  queueOn(link) {
+    const L = this.net.links[link];
+    const line = L.length - (this.isJunction[L.to] ? L.stopBack : 0);
+    const sim = this.cfg.simulation;
+    let vehicles = 0;
+    let meters = 0;
+    for (const arr of this.onLink[link]) {
+      let edge = line;
+      for (const v of arr) {
+        if (v.s > line + 1e-6) continue; // past the line
+        if (v.v >= sim.queueSpeedMps || edge - v.s > sim.queueGapM) break;
+        vehicles++;
+        edge = v.s - v.len;
+        meters = Math.max(meters, line - edge);
+      }
+    }
+    return { vehicles, meters };
   }
 
   /** Full vehicle state, for determinism tests. */

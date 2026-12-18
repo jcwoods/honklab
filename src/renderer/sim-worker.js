@@ -40,7 +40,7 @@ function postFrame(forceStats = false) {
   const now = performance.now();
   const msg = { type: 'frame', snapshot: engine.snapshot(), running, achieved, buffer, signals: engine.signalStates(), stats: null };
   if (forceStats || now - lastStats >= STATS_MS) {
-    msg.stats = engine.statistics();
+    msg.stats = { ...engine.statistics(), devices: engine.deviceStats() };
     lastStats = now;
   }
   self.postMessage(msg, [buffer.buffer]);

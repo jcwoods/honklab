@@ -1,11 +1,12 @@
 // Electron main process: owns windows, native menus, network and files.
 
-import { app, BrowserWindow, Menu, shell } from 'electron';
+import { app, BrowserWindow, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerIpcHandlers } from './ipc.js';
 import { HOST, SCHEME, registerProtocolHandler, registerSchemePrivileges } from './protocol.js';
 import { createTileSource } from './tiles.js';
+import { setupScenarioFiles } from './files.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(here, '..', '..');
@@ -43,6 +44,7 @@ function createWindow() {
   });
 
   win.loadURL(`${ORIGIN}/src/renderer/index.html`);
+  files?.guardWindow(win);
 
   if (process.env.TRAFFICSIM_SCREENSHOT) setupScreenshot(win);
 }
@@ -73,23 +75,14 @@ function setupScreenshot(win) {
   });
 }
 
-function buildMenu() {
-  const isMac = process.platform === 'darwin';
-  /** @type {Electron.MenuItemConstructorOptions[]} */
-  const template = [
-    ...(isMac ? [{ role: /** @type {const} */ ('appMenu') }] : []),
-    { label: 'File', submenu: [isMac ? { role: 'close' } : { role: 'quit' }] },
-    { role: 'editMenu' },
-    { role: 'viewMenu' },
-    { role: 'windowMenu' },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
+/** @type {ReturnType<typeof setupScenarioFiles> | null} */
+let files = null;
 
 app.whenReady().then(() => {
   registerProtocolHandler(appRoot, createTileSource(path.join(app.getPath('userData'), 'cache', 'tiles')));
   registerIpcHandlers(appRoot);
-  buildMenu();
+  files = setupScenarioFiles({ isMac: process.platform === 'darwin' });
+  files.buildMenu();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

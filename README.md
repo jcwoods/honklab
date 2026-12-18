@@ -33,7 +33,7 @@ See `Traffic flow simulator specification.md` for the full specification.
 | 4. Devices and editor | Done |
 | 5. Lanes and vehicle types | Done |
 | 6. Routing modes | Done |
-| 7 | Not started |
+| 7. Scenario files and statistics | Done |
 
 Junctions follow the Georgia rules of spec section 6: signals (with yellow,
 turn on red and protected or permissive lefts), stop and all-way stop, yield,
@@ -65,6 +65,11 @@ follows the fastest free-flow path, computed at insertion, with no rerouting.
    does not total 100% blocks the run.
 7. Use the ⚑ **Destination** tool on a road (or near a region edge for an exit), then
    set a generator's routing to **Fixed destinations** and adjust its weights.
+8. **File ▸ Save** writes a `.trafficsim.json` scenario with the map data embedded, so it
+   opens offline; **Save without map data** keeps only the region box and refetches on
+   open. Opening checks the file and lists any problem with the path to the field.
+9. The **Statistics** tab has network totals, a 15-minute history chart, generators,
+   destinations and devices; select a device for its per-approach queues and delays.
 
 Screenshot test aid: `TRAFFICSIM_SCREENSHOT=out.png npm start -- --ozone-platform=x11`
 (on Wayland, Electron's page capture can return a stale frame).

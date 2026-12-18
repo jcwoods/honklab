@@ -104,6 +104,10 @@
       <div id="run-errors" class="run-errors" hidden></div>
       <section id="tab-inspector" class="tabpane">
         <div id="dev-editor" class="dev-editor" hidden></div>
+        <div id="dev-stats" hidden>
+          <h3>Live, last 15 simulated minutes</h3>
+          <table class="sum-table" id="dev-stats-table"></table>
+        </div>
         <div id="dest-editor" hidden>
           <h2>Destination</h2>
           <div class="form">
@@ -161,6 +165,7 @@
 
         <h2>Scenario</h2>
         <div class="form">
+          <label>Name <input id="sc-name" type="text"></label>
           <label>Start <input id="sc-start" type="datetime-local" step="1"></label>
           <div class="row2">
             <label>Random seed <input id="sc-seed" type="number" min="0" step="1"></label>
@@ -190,10 +195,17 @@
       <section id="tab-statistics" class="tabpane" hidden>
         <h2>Network</h2>
         <table class="sum-table" id="stats-network"></table>
+        <h2>Last 15 minutes</h2>
+        <div class="chart-label">Active vehicles <span id="chart-active-now" class="muted"></span></div>
+        <canvas id="chart-active" class="chart" width="320" height="70"></canvas>
+        <div class="chart-label">Average speed <span id="chart-speed-now" class="muted"></span></div>
+        <canvas id="chart-speed" class="chart" width="320" height="70"></canvas>
         <h2>Generators</h2>
         <table class="sum-table stats-gens" id="stats-gens"></table>
         <h2>Destinations</h2>
         <table class="sum-table" id="stats-dests"></table>
+        <h2>Devices</h2>
+        <table class="sum-table stats-devs" id="stats-devs"></table>
         <p class="muted">Statistics reset when the simulation resets.</p>
       </section>
     </aside>
@@ -206,6 +218,22 @@
       <span id="attribution">© OpenStreetMap contributors</span>
     </footer>
   </section>
+
+  <dialog id="about-dialog" class="modal">
+    <h2>Traffic Flow Simulator</h2>
+    <p id="about-version"></p>
+    <p>Simulates road traffic on OpenStreetMap networks under Georgia traffic law, for study and planning. Results are estimates from a model with uncalibrated defaults, not predictions.</p>
+    <p class="muted" id="about-limits"></p>
+    <p>Map data © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright). Road data via the Overpass API; place search by Nominatim.</p>
+    <p class="muted" id="about-tech"></p>
+    <div class="rp-row"><button id="about-close" class="primary" type="button">Close</button></div>
+  </dialog>
+  <dialog id="msg-dialog" class="modal">
+    <h2 id="msg-title"></h2>
+    <p id="msg-intro"></p>
+    <ul id="msg-list" class="msg-list"></ul>
+    <div class="rp-row"><button id="msg-close" class="primary" type="button">OK</button></div>
+  </dialog>
 
   <script type="module" src="app.js"></script>
 </body>
