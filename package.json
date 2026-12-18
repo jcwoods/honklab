@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "lint": "eslint .",
     "dist": "electron-builder",
-    "dist:dir": "electron-builder --dir"
+    "dist:dir": "electron-builder --dir",
+    "dist:win-portable": "electron-builder --win portable --x64"
   },
   "build": {
     "appId": "dev.local.trafficsim",
@@ -43,6 +44,9 @@
       "target": [
         "nsis"
       ]
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.exe"
     }
   },
   "devDependencies": {
