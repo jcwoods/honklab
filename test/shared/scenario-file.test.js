@@ -136,9 +136,17 @@ describe('validation on open', () => {
     const d = good();
     d.schemaVersion = SCHEMA_VERSION + 1;
     expect(readScenarioDoc(JSON.stringify(d)).errors[0]).toMatch(/newer version of the app/);
-    expect(readScenarioDoc(JSON.stringify({ format: 'something else' })).errors[0]).toMatch(/not a Traffic Flow Simulator scenario/);
+    expect(readScenarioDoc(JSON.stringify({ format: 'something else' })).errors[0]).toMatch(/not a HonkLab scenario/);
     expect(readScenarioDoc('{"format": ').errors[0]).toMatch(/not valid JSON/);
     expect(readScenarioDoc(JSON.stringify({ format: FORMAT, schemaVersion: 0 })).errors[0]).toMatch(/schemaVersion/);
+  });
+
+  it('opens files saved before the rename to HonkLab', () => {
+    const d = good();
+    d.format = 'trafficsim-scenario';
+    const res = readScenarioDoc(JSON.stringify(d));
+    expect(res.errors).toEqual([]);
+    expect(res.doc.format).toBe(FORMAT);
   });
 
   it('accepts unknown device types only by name, with a clear message', () => {

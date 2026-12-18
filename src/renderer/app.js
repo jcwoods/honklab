@@ -864,7 +864,7 @@ function markDirty() {
 function updateTitle() {
   $('scenario-name').textContent = `${scenario.name}${dirty ? ' •' : ''}`;
   $('scenario-name').title = currentFile ? `${scenario.name} — ${currentFile}` : scenario.name;
-  window.trafficApi.setScenarioState({ dirty, title: `${dirty ? '• ' : ''}${scenario.name} — Traffic Flow Simulator` });
+  window.trafficApi.setScenarioState({ dirty, title: `${dirty ? '• ' : ''}${scenario.name} — HonkLab` });
 }
 
 /** Ask before throwing away unsaved changes. */
@@ -873,7 +873,7 @@ const okToDiscard = () => !dirty || confirm('The scenario has unsaved changes. D
 function newScenario() {
   if (!okToDiscard()) return;
   dirty = false;
-  window.trafficApi.setScenarioState({ dirty: false, title: 'Traffic Flow Simulator' });
+  window.trafficApi.setScenarioState({ dirty: false, title: 'HonkLab' });
   // A fresh page is the simplest complete reset (worker, map, panels).
   location.reload();
 }
@@ -890,7 +890,7 @@ async function save({ saveAs = false, withMap = saveMapData } = {}) {
   currentFile = res.path;
   saveMapData = withMap;
   if (scenario.name === 'Untitled scenario') {
-    scenario.name = res.name.replace(/\.trafficsim\.json$|\.json$/i, '');
+    scenario.name = res.name.replace(/\.(honklab|trafficsim)\.json$|\.json$/i, '');
     $('sc-name').value = scenario.name;
   }
   dirty = false;
@@ -975,4 +975,4 @@ updateTitle();
 showScreen('region');
 document.body.dataset.ready = '1';
 // Exposed for automated demos and screenshots only.
-window.__trafficsim = { openFile, save, showAbout, addGenerator, addDestination, sendGenerators, selectDestination, selectGenerator, selectDevice, scenario, setSpeed, mapView, get network() { return network; } };
+window.__honklab = { openFile, save, showAbout, addGenerator, addDestination, sendGenerators, selectDestination, selectGenerator, selectDevice, scenario, setSpeed, mapView, get network() { return network; } };

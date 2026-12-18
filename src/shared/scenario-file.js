@@ -1,4 +1,4 @@
-// Scenario files (spec 8): one JSON document (.trafficsim.json) with the
+// Scenario files (spec 8): one JSON document (.honklab.json) with the
 // region, its map data (embedded by default), the devices as edited, the
 // generators, destinations, vehicle mix defaults, seed and start time.
 // Simulation state is not saved: an opened scenario starts at its start time.
@@ -10,9 +10,11 @@
 import { isLocalDateTime } from './time.js';
 import { toEngineGenerators } from './generators.js';
 
-export const FORMAT = 'trafficsim-scenario';
+export const FORMAT = 'honklab-scenario';
+/** Format names written before the rename to HonkLab; still opened. */
+export const LEGACY_FORMATS = ['trafficsim-scenario'];
 export const SCHEMA_VERSION = 1;
-export const FILE_EXTENSION = 'trafficsim.json';
+export const FILE_EXTENSION = 'honklab.json';
 
 /**
  * Migrations from version n to n + 1, keyed by n. Version 1 is the first
@@ -222,9 +224,10 @@ export function readScenarioDoc(text) {
   } catch (e) {
     return { doc: null, errors: [`The file is not valid JSON: ${/** @type {Error} */ (e).message}`], migratedFrom: null };
   }
-  if (!doc || typeof doc !== 'object' || doc.format !== FORMAT) {
-    return { doc: null, errors: ['$.format: this is not a Traffic Flow Simulator scenario file'], migratedFrom: null };
+  if (!doc || typeof doc !== 'object' || (doc.format !== FORMAT && !LEGACY_FORMATS.includes(doc.format))) {
+    return { doc: null, errors: ['$.format: this is not a HonkLab scenario file'], migratedFrom: null };
   }
+  if (doc.format !== FORMAT) doc = { ...doc, format: FORMAT };
   const v = doc.schemaVersion;
   if (!Number.isInteger(v) || v < 1) return { doc: null, errors: ['$.schemaVersion: must be a whole number ≥ 1'], migratedFrom: null };
   if (v > SCHEMA_VERSION) {

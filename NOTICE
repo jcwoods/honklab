@@ -1,0 +1,13 @@
+HonkLab
+Copyright 2026 Jeff Woods
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Map data is © OpenStreetMap contributors, available under the Open Database
+License (https://www.openstreetmap.org/copyright). The app downloads it at run
+time. The source repository also includes a small extract of Midtown Atlanta
+(test/fixtures/atlanta-midtown.osm.json) for the tests; that extract is under
+the ODbL, not the Apache License.
+
+This product bundles Leaflet (https://leafletjs.com), © Volodymyr Agafonkin
+and contributors, under the BSD 2-Clause License.

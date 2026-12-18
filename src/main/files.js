@@ -8,8 +8,8 @@ import { readFile, rename, stat, writeFile, mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const EXT = 'trafficsim.json';
-const FILTERS = [{ name: 'Traffic scenario', extensions: [EXT, 'json'] }, { name: 'All files', extensions: ['*'] }];
+const EXT = 'honklab.json';
+const FILTERS = [{ name: 'HonkLab scenario', extensions: [EXT, 'json'] }, { name: 'All files', extensions: ['*'] }];
 const MAX_BYTES = 300 * 1024 * 1024;
 const MAX_RECENT = 10;
 
@@ -158,7 +158,7 @@ export function setupScenarioFiles(opts) {
       { role: 'editMenu' },
       { role: 'viewMenu' },
       { role: 'windowMenu' },
-      { role: 'help', submenu: [{ label: 'About Traffic Flow Simulator', click: () => send('about') }] },
+      { role: 'help', submenu: [{ label: 'About HonkLab', click: () => send('about') }] },
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   }

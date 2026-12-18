@@ -3,7 +3,7 @@
 
 import { DEVICE_TAGS, DRIVABLE_CLASSES } from '../sim/network/osm-tags.js';
 
-export const USER_AGENT = 'TrafficFlowSimulator/0.1 (Electron desktop traffic simulator)';
+export const USER_AGENT = 'HonkLab/0.90 (+https://github.com/jcwoods/honklab)';
 
 /**
  * @param {{south:number, west:number, north:number, east:number}} b

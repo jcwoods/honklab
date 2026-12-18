@@ -9,7 +9,7 @@ import { parseTilePath } from '../../src/main/tiles.js';
 const bbox = { south: 33.777, west: -84.389, north: 33.786, east: -84.379 };
 
 describe('region cache', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'trafficsim-cache-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'honklab-cache-'));
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
   it('returns null for an uncached region', async () => {

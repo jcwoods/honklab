@@ -1,6 +1,9 @@
-# Traffic Flow Simulator
+# HonkLab
 
 Desktop traffic simulator for OpenStreetMap road networks under Georgia traffic law.
+
+**Download:** Windows builds are on the [Releases page](https://github.com/jcwoods/honklab/releases).
+
 See `Traffic flow simulator specification.md` for the full specification.
 See [docs/user-guide.md](docs/user-guide.md) for the user guide: every feature,
 the model, the scenario file format and a reference for every configuration key.
@@ -15,6 +18,7 @@ the model, the scenario file format and a reference for every configuration key.
 | `npm run lint` | Lint all sources (ESLint). |
 | `npm run dist:dir` | Build an unpacked app for this OS into `dist/`. |
 | `npm run dist` | Build installers for this OS (AppImage/deb, dmg, or NSIS). |
+| `npm run dist:win-portable` | Build a portable Windows exe. |
 
 ## Layout
 
@@ -67,11 +71,32 @@ follows the fastest free-flow path, computed at insertion, with no rerouting.
    does not total 100% blocks the run.
 7. Use the ⚑ **Destination** tool on a road (or near a region edge for an exit), then
    set a generator's routing to **Fixed destinations** and adjust its weights.
-8. **File ▸ Save** writes a `.trafficsim.json` scenario with the map data embedded, so it
+8. **File ▸ Save** writes a `.honklab.json` scenario with the map data embedded, so it
    opens offline; **Save without map data** keeps only the region box and refetches on
    open. Opening checks the file and lists any problem with the path to the field.
 9. The **Statistics** tab has network totals, a 15-minute history chart, generators,
    destinations and devices; select a device for its per-approach queues and delays.
 
-Screenshot test aid: `TRAFFICSIM_SCREENSHOT=out.png npm start -- --ozone-platform=x11`
+Screenshot test aid: `HONKLAB_SCREENSHOT=out.png npm start -- --ozone-platform=x11`
 (on Wayland, Electron's page capture can return a stale frame).
+
+## Releases
+
+Windows builds are made by GitHub Actions (`.github/workflows/release-windows.yml`).
+To release, set `version` in `package.json`, commit, and push a matching tag:
+
+```sh
+git tag v0.90.0
+git push origin v0.90.0
+```
+
+The workflow lints, tests, builds `HonkLab-<version>-setup.exe` and
+`HonkLab-<version>-portable.exe`, and publishes both as a GitHub release.
+Versions below 1.0.0 are marked as pre-releases. Running the workflow by hand
+from the Actions tab builds the exes as a workflow artifact without a release.
+
+## License
+
+Apache License 2.0; see `LICENSE` and `NOTICE`. Map data is © OpenStreetMap
+contributors under the ODbL. The app downloads it at run time; the test fixture
+`test/fixtures/atlanta-midtown.osm.json` is an OSM extract under the ODbL.

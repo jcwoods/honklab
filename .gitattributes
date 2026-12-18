@@ -1,0 +1,4 @@
+# Keep LF line endings everywhere, including Windows CI checkouts.
+* text=auto eol=lf
+*.png binary
+*.ico binary

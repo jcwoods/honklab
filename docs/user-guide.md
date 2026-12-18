@@ -1,6 +1,6 @@
-# Traffic Flow Simulator — User Guide
+# HonkLab — User Guide
 
-The Traffic Flow Simulator is a desktop app. It simulates road traffic on a
+HonkLab is a desktop app. It simulates road traffic on a
 road network taken from OpenStreetMap (OSM), following Georgia traffic law.
 
 You can:
@@ -37,7 +37,15 @@ You can:
 
 ## 1. Install and run
 
-### Packaged builds
+### Download
+
+Windows builds are published on the project's GitHub
+[Releases page](https://github.com/jcwoods/honklab/releases):
+
+- `HonkLab-<version>-setup.exe` installs the app for the current user.
+- `HonkLab-<version>-portable.exe` runs without installing.
+
+### Building packages yourself
 
 Run one of the build commands below. The output goes to `dist/`:
 
@@ -46,7 +54,7 @@ Run one of the build commands below. The output goes to `dist/`:
 | Linux | `npm run dist` | `.AppImage` (run directly) and `.deb` (install with `sudo apt install ./file.deb`) |
 | macOS | `npm run dist` | `.dmg` |
 | Windows | `npm run dist` | NSIS installer `.exe` |
-| Windows, no install | `npm run dist:win-portable` | `Traffic Flow Simulator-<version>-portable.exe`, which runs from any folder |
+| Windows, no install | `npm run dist:win-portable` | `HonkLab-<version>-portable.exe`, which runs from any folder |
 | Any (testing) | `npm run dist:dir` | An unpacked app folder |
 
 The builds are not code-signed:
@@ -706,7 +714,7 @@ enters the approach road.
 | Menu item | What it does |
 | --- | --- |
 | **File ▸ New** | Starts an empty scenario. You are asked to save unsaved changes first. |
-| **File ▸ Open…** | Opens a `.trafficsim.json` file. |
+| **File ▸ Open…** | Opens a `.honklab.json` file. |
 | **File ▸ Open recent** | Lists the last 10 files. |
 | **File ▸ Save** / **Save as…** | Saves the scenario, with the region's map data embedded so the file opens offline. |
 | **File ▸ Save without map data…** | Saves only the region's rectangle. Opening the file loads the region from the cache, or downloads it again. The file is much smaller. |
@@ -759,7 +767,7 @@ The file is plain JSON:
 
 ```json
 {
-  "format": "trafficsim-scenario",
+  "format": "honklab-scenario",
   "schemaVersion": 1,
   "name": "Ponce at Highland",
   "savedAt": "2026-12-17T14:03:11.000Z",
@@ -808,6 +816,9 @@ The file is plain JSON:
 
 The schema version will rise when the format changes. Older files will be
 converted automatically when opened.
+
+Files saved before the app was renamed HonkLab (`.trafficsim.json`, format
+`trafficsim-scenario`) still open. They are saved in the new format.
 
 ---
 
@@ -1049,9 +1060,9 @@ The app stores its files in the operating system's user-data folder:
 
 | OS | Folder |
 | --- | --- |
-| Linux | `~/.config/Traffic Flow Simulator/` |
-| macOS | `~/Library/Application Support/Traffic Flow Simulator/` |
-| Windows | `%APPDATA%\Traffic Flow Simulator\` |
+| Linux | `~/.config/HonkLab/` |
+| macOS | `~/Library/Application Support/HonkLab/` |
+| Windows | `%APPDATA%\HonkLab\` |
 
 | Path | Contents |
 | --- | --- |
@@ -1059,7 +1070,7 @@ The app stores its files in the operating system's user-data folder:
 | `cache/tiles/` | Cached background map tiles. |
 | `recent.json` | The **Open recent** list. |
 
-Setting the `TRAFFICSIM_USER_DATA` environment variable before starting the
+Setting the `HONKLAB_USER_DATA` environment variable before starting the
 app makes it use another folder.
 
 Scenarios are saved wherever you choose. The default folder is your Documents
@@ -1087,3 +1098,6 @@ folder.
   details.
 - **Packaged builds.** Builds are unsigned and use the default Electron icon.
   Changing the configuration requires a rebuild.
+
+Report problems and suggestions at
+<https://github.com/jcwoods/honklab/issues>.

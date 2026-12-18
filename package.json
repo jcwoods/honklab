@@ -1,9 +1,18 @@
 {
-  "name": "traffic-flow-simulator",
-  "productName": "Traffic Flow Simulator",
-  "version": "0.1.0",
+  "name": "honklab",
+  "productName": "HonkLab",
+  "version": "0.90.0",
   "description": "Desktop road-traffic simulator on OpenStreetMap networks under Georgia traffic law.",
-  "license": "UNLICENSED",
+  "author": "Jeff Woods",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/jcwoods/honklab",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jcwoods/honklab.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jcwoods/honklab/issues"
+  },
   "private": true,
   "type": "module",
   "main": "src/main/main.js",
@@ -17,12 +26,14 @@
     "dist:win-portable": "electron-builder --win portable --x64"
   },
   "build": {
-    "appId": "dev.local.trafficsim",
-    "productName": "Traffic Flow Simulator",
+    "appId": "io.github.jcwoods.honklab",
+    "productName": "HonkLab",
     "files": [
       "src/**/*",
       "config/**/*",
-      "package.json"
+      "package.json",
+      "LICENSE",
+      "NOTICE"
     ],
     "directories": {
       "output": "dist"
@@ -47,6 +58,9 @@
     },
     "portable": {
       "artifactName": "${productName}-${version}-portable.exe"
+    },
+    "nsis": {
+      "artifactName": "${productName}-${version}-setup.${ext}"
     }
   },
   "devDependencies": {

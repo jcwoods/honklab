@@ -14,7 +14,7 @@ const ORIGIN = `${SCHEME}://${HOST}`;
 
 registerSchemePrivileges();
 // Lets tests and demos run with an isolated profile and cache.
-if (process.env.TRAFFICSIM_USER_DATA) app.setPath('userData', process.env.TRAFFICSIM_USER_DATA);
+if (process.env.HONKLAB_USER_DATA) app.setPath('userData', process.env.HONKLAB_USER_DATA);
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -22,7 +22,7 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    title: 'Traffic Flow Simulator',
+    title: 'HonkLab',
     backgroundColor: '#1e1f22',
     webPreferences: {
       preload: path.join(appRoot, 'src', 'preload', 'preload.cjs'),
@@ -46,13 +46,13 @@ function createWindow() {
   win.loadURL(`${ORIGIN}/src/renderer/index.html`);
   files?.guardWindow(win);
 
-  if (process.env.TRAFFICSIM_SCREENSHOT) setupScreenshot(win);
+  if (process.env.HONKLAB_SCREENSHOT) setupScreenshot(win);
 }
 
 /**
- * Test/demo aid, active only when TRAFFICSIM_SCREENSHOT is set: forward the
- * renderer console, wait until the UI is ready, run TRAFFICSIM_SCRIPT (if
- * any), wait TRAFFICSIM_SCREENSHOT_DELAY_MS, save a PNG and quit.
+ * Test/demo aid, active only when HONKLAB_SCREENSHOT is set: forward the
+ * renderer console, wait until the UI is ready, run HONKLAB_SCRIPT (if
+ * any), wait HONKLAB_SCREENSHOT_DELAY_MS, save a PNG and quit.
  * @param {BrowserWindow} win
  */
 function setupScreenshot(win) {
@@ -63,14 +63,14 @@ function setupScreenshot(win) {
       await new Promise((r) => setTimeout(r, 100));
     }
     try {
-      if (process.env.TRAFFICSIM_SCRIPT) await wc.executeJavaScript(process.env.TRAFFICSIM_SCRIPT);
+      if (process.env.HONKLAB_SCRIPT) await wc.executeJavaScript(process.env.HONKLAB_SCRIPT);
     } catch (err) {
       console.log(`[screenshot] script error: ${err.message}`);
     }
-    await new Promise((r) => setTimeout(r, Number(process.env.TRAFFICSIM_SCREENSHOT_DELAY_MS ?? 3000)));
+    await new Promise((r) => setTimeout(r, Number(process.env.HONKLAB_SCREENSHOT_DELAY_MS ?? 3000)));
     const img = await wc.capturePage();
     const fs = await import('node:fs/promises');
-    await fs.writeFile(/** @type {string} */ (process.env.TRAFFICSIM_SCREENSHOT), img.toPNG());
+    await fs.writeFile(/** @type {string} */ (process.env.HONKLAB_SCREENSHOT), img.toPNG());
     app.quit();
   });
 }
