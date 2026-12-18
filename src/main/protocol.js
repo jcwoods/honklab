@@ -32,7 +32,11 @@ export function registerSchemePrivileges() {
 export function resolveRequest(url, appRoot) {
   const u = new URL(url);
   if (u.protocol !== `${SCHEME}:` || u.host !== HOST) return null;
-  const rel = path.posix.normalize(decodeURIComponent(u.pathname)).replace(/^\/+/, '');
+  const decoded = decodeURIComponent(u.pathname);
+  // A backslash (%5C) is a path separator on Windows: it would hide ".."
+  // segments from the POSIX check below. No served file name contains one.
+  if (decoded.includes('\\') || decoded.includes('\0')) return null;
+  const rel = path.posix.normalize(decoded).replace(/^\/+/, '');
   if (rel.startsWith('..')) return null;
   if (!ROOTS.some((r) => rel === r || rel.startsWith(`${r}/`))) return null;
   const full = path.resolve(appRoot, rel);
